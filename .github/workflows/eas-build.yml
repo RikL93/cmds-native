@@ -1,12 +1,7 @@
 name: EAS Preview Build (Android)
 
 on:
-  push:
-    branches:
-      - main
-    paths:
-      - "artifacts/mobile/**"
-      - ".github/workflows/eas-build.yml"
+  workflow_dispatch:
 
 jobs:
   build:
