@@ -38,7 +38,9 @@ import {
 } from "@/lib/backgroundLocation";
 import {
   fetchLinkedUnitStatus,
+  getCachedLinkedUnitStatus,
   invalidateLinkedUnitCache,
+  type LinkedUnitStatus,
 } from "@/lib/linkedUnit";
 
 const BATTERY_PROMPT_FLAG_KEY = "cmds.askedBatteryOptimization";
@@ -208,6 +210,16 @@ export default function Index() {
   const [bridgeUnitId, setBridgeUnitId] = useState<string | null>(null);
   const [bridgeCallSign, setBridgeCallSign] = useState<string | null>(null);
 
+  // Unit linking diagnostics state
+  const [showUnitDiag, setShowUnitDiag] = useState(false);
+  const [unitDiagRunning, setUnitDiagRunning] = useState(false);
+  const [unitDiagResult, setUnitDiagResult] = useState<string | null>(null);
+  const [unitLinkedAt, setUnitLinkedAt] = useState<string | null>(null);
+  const [unitUnlinkedAt, setUnitUnlinkedAt] = useState<string | null>(null);
+  const [unitEventId, setUnitEventId] = useState<string | null>(null);
+  const [cachedLinkedStatus, setCachedLinkedStatus] =
+    useState<LinkedUnitStatus | null>(null);
+
   const refreshDiagnostics = useCallback(async () => {
     const [d, active, uid, cs] = await Promise.all([
       getDiagnostics(),
@@ -220,6 +232,78 @@ export default function Index() {
     setBridgeUnitId(uid);
     setBridgeCallSign(cs);
   }, []);
+
+  const refreshUnitDiag = useCallback(async () => {
+    const [uid, cs, eid, lat, ulat, cached] = await Promise.all([
+      AsyncStorage.getItem("cmds_active_unit_id"),
+      AsyncStorage.getItem("cmds_active_unit_call_sign"),
+      AsyncStorage.getItem("cmds_active_unit_event_id"),
+      AsyncStorage.getItem("cmds_unit_linked_at"),
+      AsyncStorage.getItem("cmds_unit_unlinked_at"),
+      getCachedLinkedUnitStatus(),
+    ]);
+    setBridgeUnitId(uid);
+    setBridgeCallSign(cs);
+    setUnitEventId(eid);
+    setUnitLinkedAt(lat);
+    setUnitUnlinkedAt(ulat);
+    setCachedLinkedStatus(cached);
+  }, []);
+
+  useEffect(() => {
+    if (!showUnitDiag) return;
+    refreshUnitDiag();
+    const handle = setInterval(refreshUnitDiag, 2000);
+    return () => clearInterval(handle);
+  }, [showUnitDiag, refreshUnitDiag]);
+
+  const runWhoamiTest = useCallback(async () => {
+    setUnitDiagRunning(true);
+    setUnitDiagResult(null);
+    try {
+      const token = await getSupabaseAccessToken();
+      if (!token) {
+        setUnitDiagResult("✗ Geen token — log in op de website");
+        return;
+      }
+      const result = await fetchLinkedUnitStatus(token);
+      setCachedLinkedStatus(result);
+      if (result.tokenInvalid) {
+        setUnitDiagResult("✗ 401 Token verlopen");
+      } else if (result.linked) {
+        setUnitDiagResult(
+          `✓ Linked — ${result.unit?.call_sign ?? "?"} (HTTP ${result.httpStatus})`,
+        );
+      } else {
+        setUnitDiagResult(
+          `✗ Niet gekoppeld (HTTP ${result.httpStatus ?? "-"}) ${result.error ?? ""}`,
+        );
+      }
+    } catch (e) {
+      setUnitDiagResult(
+        `✗ Fout: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    } finally {
+      setUnitDiagRunning(false);
+    }
+  }, []);
+
+  const clearBridgeUnit = useCallback(async () => {
+    await AsyncStorage.multiRemove([
+      "cmds_active_unit_id",
+      "cmds_active_unit_call_sign",
+      "cmds_active_unit_event_id",
+    ]);
+    await AsyncStorage.setItem(
+      "cmds_unit_unlinked_at",
+      new Date().toISOString(),
+    );
+    setBridgeUnitId(null);
+    setBridgeCallSign(null);
+    setUnitDiagResult("Bridge eenheid gewist.");
+    await stopBackgroundLocation();
+    await refreshUnitDiag();
+  }, [refreshUnitDiag]);
 
   useEffect(() => {
     if (!showDiagnostics) return;
@@ -420,28 +504,37 @@ export default function Index() {
             ? message.unitId
             : null;
         if (!unitId) return;
-        // Idempotent: overschrijf altijd, start GPS alleen als nog niet actief.
-        AsyncStorage.setItem("cmds_active_unit_id", unitId).catch(
-          () => undefined,
-        );
-        if (typeof message.callSign === "string") {
-          AsyncStorage.setItem(
-            "cmds_active_unit_call_sign",
-            message.callSign,
-          ).catch(() => undefined);
-        }
-        // Cache legen zodat de eerstvolgende whoami-unit direct een verse
-        // linked:true terugkrijgt i.p.v. de oude linked:false te hergebruiken.
+        const now = new Date().toISOString();
+        const pairs: [string, string][] = [
+          ["cmds_active_unit_id", unitId],
+          ["cmds_unit_linked_at", now],
+        ];
+        if (typeof message.callSign === "string")
+          pairs.push(["cmds_active_unit_call_sign", message.callSign]);
+        if (typeof message.eventId === "string")
+          pairs.push(["cmds_active_unit_event_id", message.eventId]);
+        AsyncStorage.multiSet(pairs).catch(() => undefined);
         invalidateLinkedUnitCache();
+        setBridgeUnitId(unitId);
+        setBridgeCallSign(
+          typeof message.callSign === "string" ? message.callSign : null,
+        );
         console.log(
           `[CMDS] unit_linked → unitId=${unitId} callSign=${message.callSign ?? "-"} eventId=${message.eventId ?? "-"}`,
         );
         startBackgroundLocation().catch(() => undefined);
       } else if (message.type === "unit_unlinked") {
+        const now = new Date().toISOString();
         AsyncStorage.multiRemove([
           "cmds_active_unit_id",
           "cmds_active_unit_call_sign",
+          "cmds_active_unit_event_id",
         ]).catch(() => undefined);
+        AsyncStorage.setItem("cmds_unit_unlinked_at", now).catch(
+          () => undefined,
+        );
+        setBridgeUnitId(null);
+        setBridgeCallSign(null);
         console.log("[CMDS] unit_unlinked → GPS gestopt");
         stopBackgroundLocation().catch(() => undefined);
       } else if (message.type === "start_gps") {
@@ -665,7 +758,16 @@ export default function Index() {
         </View>
       )}
 
-      {/* Diagnostics floating button */}
+      {/* Unit linking diagnose knop */}
+      <TouchableOpacity
+        style={[styles.diagButton, { bottom: insets.bottom + 12, right: 80 }]}
+        onPress={() => setShowUnitDiag(true)}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.diagButtonText}>UNIT</Text>
+      </TouchableOpacity>
+
+      {/* GPS diagnose knop */}
       <TouchableOpacity
         style={[styles.diagButton, { bottom: insets.bottom + 12 }]}
         onPress={() => setShowDiagnostics(true)}
@@ -674,6 +776,160 @@ export default function Index() {
         <Text style={styles.diagButtonText}>GPS</Text>
       </TouchableOpacity>
 
+      {/* ── Unit linking diagnose modal ─────────────────────────────── */}
+      <Modal
+        visible={showUnitDiag}
+        animationType="slide"
+        onRequestClose={() => setShowUnitDiag(false)}
+      >
+        <View
+          style={[
+            styles.modalContainer,
+            { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 },
+          ]}
+        >
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>Unit koppeling</Text>
+            <TouchableOpacity
+              onPress={() => setShowUnitDiag(false)}
+              style={styles.modalClose}
+            >
+              <Text style={styles.modalCloseText}>Sluiten</Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView contentContainerStyle={styles.modalScroll}>
+            {/* Bridge sectie */}
+            <Text style={styles.diagSectionHeader}>Bridge (WebView → App)</Text>
+            <DiagRow
+              label="Bridge eenheid"
+              value={
+                bridgeUnitId
+                  ? `${bridgeCallSign ?? "onbekend"}`
+                  : "Niet ingesteld"
+              }
+              good={!!bridgeUnitId}
+            />
+            {bridgeUnitId && (
+              <DiagRow
+                label="Unit ID (bridge)"
+                value={`${bridgeUnitId.slice(0, 8)}…${bridgeUnitId.slice(-4)}`}
+              />
+            )}
+            {unitEventId && (
+              <DiagRow label="Event ID (bridge)" value={unitEventId} />
+            )}
+            <DiagRow
+              label="onUnitLinked ontvangen"
+              value={formatTimeAgo(unitLinkedAt)}
+              good={!!unitLinkedAt}
+            />
+            <DiagRow
+              label="onUnitUnlinked ontvangen"
+              value={formatTimeAgo(unitUnlinkedAt)}
+            />
+
+            {/* Server sectie */}
+            <Text style={styles.diagSectionHeader}>Server (whoami-unit)</Text>
+            <DiagRow
+              label="Server status"
+              value={
+                !cachedLinkedStatus
+                  ? "Nog niet gecontroleerd"
+                  : cachedLinkedStatus.tokenInvalid
+                    ? "Token verlopen"
+                    : cachedLinkedStatus.linked
+                      ? `Gekoppeld — ${cachedLinkedStatus.unit?.call_sign ?? "?"}`
+                      : `Niet gekoppeld${cachedLinkedStatus.error ? ` (${cachedLinkedStatus.error.slice(0, 60)})` : ""}`
+              }
+              good={
+                !cachedLinkedStatus
+                  ? null
+                  : cachedLinkedStatus.linked
+                    ? true
+                    : false
+              }
+            />
+            <DiagRow
+              label="Gecontroleerd"
+              value={formatTimeAgo(cachedLinkedStatus?.checkedAt ?? null)}
+            />
+            <DiagRow
+              label="HTTP status"
+              value={
+                cachedLinkedStatus?.httpStatus
+                  ? `${cachedLinkedStatus.httpStatus}`
+                  : "—"
+              }
+              good={
+                cachedLinkedStatus?.httpStatus
+                  ? cachedLinkedStatus.httpStatus >= 200 &&
+                    cachedLinkedStatus.httpStatus < 300
+                  : null
+              }
+            />
+
+            {/* Token sectie */}
+            <Text style={styles.diagSectionHeader}>Token</Text>
+            <DiagRow
+              label="Token aanwezig"
+              value={
+                diagnostics && diagnostics.lastTokenLength > 0
+                  ? `Ja (${diagnostics.lastTokenLength} tekens)`
+                  : "Nee — log in op de website"
+              }
+              good={!!diagnostics && diagnostics.lastTokenLength > 0}
+            />
+            <DiagRow
+              label="Token laatst gezien"
+              value={formatTimeAgo(diagnostics?.lastTokenSeenAt ?? null)}
+            />
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.primaryButton}
+                onPress={runWhoamiTest}
+                disabled={unitDiagRunning}
+                activeOpacity={0.8}
+              >
+                {unitDiagRunning ? (
+                  <ActivityIndicator color="#fff" />
+                ) : (
+                  <Text style={styles.primaryButtonText}>
+                    Test whoami-unit nu
+                  </Text>
+                )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={refreshUnitDiag}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.secondaryButtonText}>Vernieuwen</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.secondaryButton, { borderColor: "#ef4444" }]}
+                onPress={clearBridgeUnit}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.secondaryButtonText, { color: "#ef4444" }]}>
+                  Wis bridge eenheid
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            {unitDiagResult != null && (
+              <View style={styles.testResultBox}>
+                <Text style={styles.testResultText}>{unitDiagResult}</Text>
+              </View>
+            )}
+          </ScrollView>
+        </View>
+      </Modal>
+
+      {/* ── GPS diagnose modal ───────────────────────────────────────── */}
       <Modal
         visible={showDiagnostics}
         animationType="slide"
@@ -1099,5 +1355,17 @@ const styles = StyleSheet.create({
     color: "#e5e7eb",
     fontSize: 13,
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
+  diagSectionHeader: {
+    color: "#3b82f6",
+    fontSize: 11,
+    fontWeight: "700",
+    textTransform: "uppercase",
+    letterSpacing: 1,
+    marginTop: 20,
+    marginBottom: 4,
+    paddingBottom: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: "#1e3a6e",
   },
 });
