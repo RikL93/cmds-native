@@ -10,6 +10,7 @@ import {
   Modal,
   Platform,
   ScrollView,
+  Share,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -103,13 +104,11 @@ const INJECTED_BRIDGE = `
     syncSupabaseToken: syncToken,
     lastLocation: undefined,
 
-    // Called by the Lovable webapp whenever Supabase refreshes the session.
-    // payload: { accessToken, refreshToken, expiresAt (unix epoch s), userId }
-    // Backwards compatible: old syncSupabaseToken() keeps working as fallback.
+    // Backwards-compatible object-payload variant (older Lovable builds).
     onSupabaseTokenRefreshed: function(payload) {
       try {
         if (!payload || !payload.accessToken) return;
-        lastToken = payload.accessToken; // suppress duplicate syncToken event
+        lastToken = payload.accessToken;
         send({ type: 'token_refreshed', payload: {
           accessToken: payload.accessToken,
           refreshToken: payload.refreshToken || null,
@@ -119,22 +118,67 @@ const INJECTED_BRIDGE = `
       } catch (e) {}
     },
 
-    // Called by the Lovable webapp when the user links to a unit.
-    // payload: { unitId: string, callSign?: string, eventId?: string }
-    onUnitLinked: function(payload) {
+    // Lovable bridge contract: positional args
+    // onAuthChanged(accessToken, refreshToken, userId)
+    onAuthChanged: function(accessToken, refreshToken, userId) {
       try {
-        if (!payload || !payload.unitId) return;
-        send({ type: 'unit_linked', unitId: payload.unitId, callSign: payload.callSign || null, eventId: payload.eventId || null });
+        if (!accessToken) return;
+        lastToken = accessToken;
+        console.log('[CMDS-BRIDGE] onAuthChanged userId=' + (userId || '-'));
+        send({ type: 'token_refreshed', payload: {
+          accessToken: accessToken,
+          refreshToken: refreshToken || null,
+          expiresAt: null,
+          userId: userId || null,
+        }});
+      } catch (e) {}
+    },
+
+    // Called when the user logs out.
+    onAuthCleared: function() {
+      try {
+        lastToken = null;
+        console.log('[CMDS-BRIDGE] onAuthCleared');
+        send({ type: 'auth_cleared' });
+      } catch (e) {}
+    },
+
+    // CRITICAL FIX: Lovable calls with POSITIONAL args, not an object.
+    // onUnitLinked(unitId, callSign, eventId, organizationId)
+    onUnitLinked: function(unitId, callSign, eventId, organizationId) {
+      try {
+        if (!unitId) return;
+        console.log('[CMDS-BRIDGE] onUnitLinked unitId=' + unitId + ' callSign=' + (callSign || '-'));
+        send({ type: 'unit_linked', unitId: unitId, callSign: callSign || null, eventId: eventId || null, organizationId: organizationId || null });
       } catch (e) {}
     },
 
     // Called by the Lovable webapp when the user unlinks from a unit.
     onUnitUnlinked: function() {
       try {
+        console.log('[CMDS-BRIDGE] onUnitUnlinked');
         send({ type: 'unit_unlinked' });
       } catch (e) {}
     },
+
+    // Returns a JSON string with current native status (called by diagnose page).
+    getNativeStatus: function() {
+      try {
+        return JSON.stringify({
+          platform: '${NATIVE_PLATFORM}',
+          isNativeApp: true,
+          hasBridge: true,
+          hasToken: lastToken !== null,
+          lastLocation: window.CMDS_NATIVE.lastLocation || null,
+          ts: new Date().toISOString(),
+        });
+      } catch(e) { return '{"error":"failed"}'; }
+    },
   };
+
+  // Alias: Lovable may call window.CMDSNative (Capacitor convention) OR
+  // window.CMDS_NATIVE (our convention). Support both.
+  window.CMDSNative = window.CMDS_NATIVE;
 
   syncToken();
   setInterval(syncToken, 5000);
@@ -217,6 +261,11 @@ export default function Index() {
   const [unitLinkedAt, setUnitLinkedAt] = useState<string | null>(null);
   const [unitUnlinkedAt, setUnitUnlinkedAt] = useState<string | null>(null);
   const [unitEventId, setUnitEventId] = useState<string | null>(null);
+  const [unitOrgId, setUnitOrgId] = useState<string | null>(null);
+  const [tokenUserId, setTokenUserId] = useState<string | null>(null);
+  const [tokenExpiresAt, setTokenExpiresAt] = useState<number | null>(null);
+  const [locationPermStatus, setLocationPermStatus] = useState<string>("onbekend");
+  const [bgPermStatus, setBgPermStatus] = useState<string>("onbekend");
   const [cachedLinkedStatus, setCachedLinkedStatus] =
     useState<LinkedUnitStatus | null>(null);
 
@@ -234,20 +283,39 @@ export default function Index() {
   }, []);
 
   const refreshUnitDiag = useCallback(async () => {
-    const [uid, cs, eid, lat, ulat, cached] = await Promise.all([
-      AsyncStorage.getItem("cmds_active_unit_id"),
-      AsyncStorage.getItem("cmds_active_unit_call_sign"),
-      AsyncStorage.getItem("cmds_active_unit_event_id"),
-      AsyncStorage.getItem("cmds_unit_linked_at"),
-      AsyncStorage.getItem("cmds_unit_unlinked_at"),
-      getCachedLinkedUnitStatus(),
-    ]);
+    const [uid, cs, eid, orgId, userId, expiresAtRaw, lat, ulat, cached] =
+      await Promise.all([
+        AsyncStorage.getItem("cmds_active_unit_id"),
+        AsyncStorage.getItem("cmds_active_unit_call_sign"),
+        AsyncStorage.getItem("cmds_active_unit_event_id"),
+        AsyncStorage.getItem("cmds_active_organization_id"),
+        AsyncStorage.getItem("cmds_supabase_user_id"),
+        AsyncStorage.getItem("cmds.supabaseTokenExpiresAt"),
+        AsyncStorage.getItem("cmds_unit_linked_at"),
+        AsyncStorage.getItem("cmds_unit_unlinked_at"),
+        getCachedLinkedUnitStatus(),
+      ]);
     setBridgeUnitId(uid);
     setBridgeCallSign(cs);
     setUnitEventId(eid);
+    setUnitOrgId(orgId);
+    setTokenUserId(userId);
+    setTokenExpiresAt(expiresAtRaw ? Number(expiresAtRaw) : null);
     setUnitLinkedAt(lat);
     setUnitUnlinkedAt(ulat);
     setCachedLinkedStatus(cached);
+
+    // Check permissions
+    if (Platform.OS !== "web") {
+      try {
+        const fg = await Location.getForegroundPermissionsAsync();
+        setLocationPermStatus(fg.status === "granted" ? "GRANTED" : "DENIED");
+        const bg = await Location.getBackgroundPermissionsAsync();
+        setBgPermStatus(bg.status === "granted" ? "GRANTED" : "DENIED");
+      } catch {
+        // ignore
+      }
+    }
   }, []);
 
   useEffect(() => {
@@ -293,6 +361,7 @@ export default function Index() {
       "cmds_active_unit_id",
       "cmds_active_unit_call_sign",
       "cmds_active_unit_event_id",
+      "cmds_active_organization_id",
     ]);
     await AsyncStorage.setItem(
       "cmds_unit_unlinked_at",
@@ -300,10 +369,97 @@ export default function Index() {
     );
     setBridgeUnitId(null);
     setBridgeCallSign(null);
+    setUnitOrgId(null);
     setUnitDiagResult("Bridge eenheid gewist.");
     await stopBackgroundLocation();
     await refreshUnitDiag();
   }, [refreshUnitDiag]);
+
+  const forcePushGps = useCallback(async () => {
+    setUnitDiagRunning(true);
+    setUnitDiagResult(null);
+    try {
+      const result = await sendTestPing();
+      if (result.skipped) {
+        setUnitDiagResult(
+          `↷ Overgeslagen — ${result.skipReason ?? result.error ?? "onbekend"}`,
+        );
+      } else if (result.ok) {
+        setUnitDiagResult(
+          `✓ GPS Push OK (HTTP ${result.status})\n${result.body?.slice(0, 200) ?? ""}`,
+        );
+      } else {
+        setUnitDiagResult(
+          `✗ GPS Push mislukt (HTTP ${result.status ?? "?"})\n${result.body?.slice(0, 200) ?? result.error ?? ""}`,
+        );
+      }
+      await refreshUnitDiag();
+    } finally {
+      setUnitDiagRunning(false);
+    }
+  }, [refreshUnitDiag]);
+
+  const copyDiagToClipboard = useCallback(async () => {
+    const expiresInMin =
+      tokenExpiresAt != null
+        ? Math.round((tokenExpiresAt * 1000 - Date.now()) / 60_000)
+        : null;
+    const lines = [
+      "=== UNIT LINK DIAGNOSE ===",
+      "",
+      "[BRIDGE STATUS]",
+      `WebView geladen:           ${hasLoadedOnce ? "Ja" : "Nee"}`,
+      `CMDSNative bridge actief:  Ja`,
+      `onUnitLinked ontvangen:    ${unitLinkedAt ? formatTimeAgo(unitLinkedAt) : "Nooit"}`,
+      "",
+      "[ACTIEVE KOPPELING]",
+      `cmds_active_unit_id:           ${bridgeUnitId ?? "leeg"}`,
+      `cmds_active_call_sign:         ${bridgeCallSign ?? "leeg"}`,
+      `cmds_active_event_id:          ${unitEventId ?? "leeg"}`,
+      `cmds_active_organization_id:   ${unitOrgId ?? "leeg"}`,
+      `Laatste onUnitLinked:          ${unitLinkedAt ?? "leeg"}`,
+      `Laatste onUnitUnlinked:        ${unitUnlinkedAt ?? "leeg"}`,
+      "",
+      "[AUTH STATUS]",
+      `access_token aanwezig:     ${diagnostics && diagnostics.lastTokenLength > 0 ? "Ja" : "Nee"}`,
+      `token verloopt over:       ${expiresInMin != null ? `${expiresInMin} minuten` : "onbekend"}`,
+      `user_id:                   ${tokenUserId ?? "leeg"}`,
+      "",
+      "[FOREGROUND SERVICE]",
+      `Service draait:            ${serviceActive ? "Ja" : "Nee"}`,
+      `Locatie permissie:         ${locationPermStatus}`,
+      `Background permissie:      ${bgPermStatus}`,
+      "",
+      `[GEGENEREERD: ${new Date().toISOString()}]`,
+    ];
+    const text = lines.join("\n");
+    await Share.share({ message: text, title: "CMDS Unit Link Diagnose" });
+  }, [
+    hasLoadedOnce,
+    unitLinkedAt,
+    bridgeUnitId,
+    bridgeCallSign,
+    unitEventId,
+    unitOrgId,
+    unitUnlinkedAt,
+    diagnostics,
+    tokenExpiresAt,
+    tokenUserId,
+    serviceActive,
+    locationPermStatus,
+    bgPermStatus,
+  ]);
+
+  const requestWebViewResync = useCallback(() => {
+    const js = `
+      try {
+        window.CMDSNative_requestResync && window.CMDSNative_requestResync();
+      } catch(e) {}
+      true;
+    `;
+    webViewRef.current?.injectJavaScript(js);
+    setUnitDiagResult("Re-sync verzoek verstuurd naar WebView.");
+  }, []);
 
   useEffect(() => {
     if (!showDiagnostics) return;
@@ -513,14 +669,21 @@ export default function Index() {
           pairs.push(["cmds_active_unit_call_sign", message.callSign]);
         if (typeof message.eventId === "string")
           pairs.push(["cmds_active_unit_event_id", message.eventId]);
+        if (typeof message.organizationId === "string")
+          pairs.push(["cmds_active_organization_id", message.organizationId]);
         AsyncStorage.multiSet(pairs).catch(() => undefined);
         invalidateLinkedUnitCache();
         setBridgeUnitId(unitId);
         setBridgeCallSign(
           typeof message.callSign === "string" ? message.callSign : null,
         );
+        setUnitOrgId(
+          typeof message.organizationId === "string"
+            ? message.organizationId
+            : null,
+        );
         console.log(
-          `[CMDS] unit_linked → unitId=${unitId} callSign=${message.callSign ?? "-"} eventId=${message.eventId ?? "-"}`,
+          `[CMDS-BRIDGE] unit_linked → unitId=${unitId} callSign=${message.callSign ?? "-"} eventId=${message.eventId ?? "-"} orgId=${message.organizationId ?? "-"}`,
         );
         startBackgroundLocation().catch(() => undefined);
       } else if (message.type === "unit_unlinked") {
@@ -529,14 +692,25 @@ export default function Index() {
           "cmds_active_unit_id",
           "cmds_active_unit_call_sign",
           "cmds_active_unit_event_id",
+          "cmds_active_organization_id",
         ]).catch(() => undefined);
         AsyncStorage.setItem("cmds_unit_unlinked_at", now).catch(
           () => undefined,
         );
         setBridgeUnitId(null);
         setBridgeCallSign(null);
-        console.log("[CMDS] unit_unlinked → GPS gestopt");
+        setUnitOrgId(null);
+        console.log("[CMDS-BRIDGE] unit_unlinked → GPS gestopt");
         stopBackgroundLocation().catch(() => undefined);
+      } else if (message.type === "auth_cleared") {
+        AsyncStorage.multiRemove([
+          "cmds.supabase.access_token",
+          "cmds.supabaseRefreshToken",
+          "cmds.supabaseTokenExpiresAt",
+          "cmds_supabase_user_id",
+        ]).catch(() => undefined);
+        updateAccessToken(null);
+        console.log("[CMDS-BRIDGE] auth_cleared → tokens gewist");
       } else if (message.type === "start_gps") {
         startBackgroundLocation().catch(() => undefined);
       } else if (message.type === "stop_gps") {
@@ -591,6 +765,12 @@ export default function Index() {
             await AsyncStorage.setItem(
               "cmds.supabaseTokenExpiresAt",
               String(payload.expiresAt),
+            );
+          }
+          if (typeof (payload as { userId?: string })?.userId === "string") {
+            await AsyncStorage.setItem(
+              "cmds_supabase_user_id",
+              (payload as { userId: string }).userId,
             );
           }
           // Re-check linked unit so the new token is validated immediately.
@@ -799,34 +979,97 @@ export default function Index() {
           </View>
 
           <ScrollView contentContainerStyle={styles.modalScroll}>
-            {/* Bridge sectie */}
-            <Text style={styles.diagSectionHeader}>Bridge (WebView → App)</Text>
+            {/* Bridge status */}
+            <Text style={styles.diagSectionHeader}>Bridge status</Text>
             <DiagRow
-              label="Bridge eenheid"
-              value={
-                bridgeUnitId
-                  ? `${bridgeCallSign ?? "onbekend"}`
-                  : "Niet ingesteld"
-              }
-              good={!!bridgeUnitId}
+              label="WebView geladen"
+              value={hasLoadedOnce ? "Ja" : "Nee"}
+              good={hasLoadedOnce}
             />
-            {bridgeUnitId && (
-              <DiagRow
-                label="Unit ID (bridge)"
-                value={`${bridgeUnitId.slice(0, 8)}…${bridgeUnitId.slice(-4)}`}
-              />
-            )}
-            {unitEventId && (
-              <DiagRow label="Event ID (bridge)" value={unitEventId} />
-            )}
+            <DiagRow
+              label="CMDSNative bridge actief"
+              value="Ja"
+              good={true}
+            />
             <DiagRow
               label="onUnitLinked ontvangen"
-              value={formatTimeAgo(unitLinkedAt)}
+              value={unitLinkedAt ? formatTimeAgo(unitLinkedAt) : "Nooit"}
               good={!!unitLinkedAt}
             />
             <DiagRow
               label="onUnitUnlinked ontvangen"
               value={formatTimeAgo(unitUnlinkedAt)}
+            />
+
+            {/* Actieve koppeling */}
+            <Text style={styles.diagSectionHeader}>Actieve koppeling</Text>
+            <DiagRow
+              label="cmds_active_unit_id"
+              value={
+                bridgeUnitId
+                  ? `${bridgeUnitId.slice(0, 8)}…${bridgeUnitId.slice(-4)}`
+                  : "leeg"
+              }
+              good={!!bridgeUnitId}
+            />
+            <DiagRow
+              label="cmds_active_call_sign"
+              value={bridgeCallSign ?? "leeg"}
+              good={!!bridgeCallSign}
+            />
+            <DiagRow
+              label="cmds_active_event_id"
+              value={unitEventId ? `${unitEventId.slice(0, 8)}…` : "leeg"}
+            />
+            <DiagRow
+              label="cmds_active_organization_id"
+              value={unitOrgId ? `${unitOrgId.slice(0, 8)}…` : "leeg"}
+            />
+            <DiagRow
+              label="Laatste onUnitLinked"
+              value={unitLinkedAt ?? "leeg"}
+            />
+            <DiagRow
+              label="Laatste onUnitUnlinked"
+              value={unitUnlinkedAt ?? "leeg"}
+            />
+
+            {/* Auth status */}
+            <Text style={styles.diagSectionHeader}>Auth status</Text>
+            <DiagRow
+              label="access_token aanwezig"
+              value={
+                diagnostics && diagnostics.lastTokenLength > 0
+                  ? `Ja (${diagnostics.lastTokenLength} tekens)`
+                  : "Nee — log in op de website"
+              }
+              good={!!diagnostics && diagnostics.lastTokenLength > 0}
+            />
+            <DiagRow
+              label="token verloopt over"
+              value={
+                tokenExpiresAt != null
+                  ? (() => {
+                      const min = Math.round(
+                        (tokenExpiresAt * 1000 - Date.now()) / 60_000,
+                      );
+                      return min > 0 ? `${min} minuten` : "verlopen";
+                    })()
+                  : "onbekend"
+              }
+              good={
+                tokenExpiresAt != null
+                  ? tokenExpiresAt * 1000 > Date.now()
+                  : null
+              }
+            />
+            <DiagRow
+              label="user_id"
+              value={
+                tokenUserId
+                  ? `${tokenUserId.slice(0, 8)}…${tokenUserId.slice(-4)}`
+                  : "leeg"
+              }
             />
 
             {/* Server sectie */}
@@ -869,26 +1112,29 @@ export default function Index() {
               }
             />
 
-            {/* Token sectie */}
-            <Text style={styles.diagSectionHeader}>Token</Text>
+            {/* Foreground service */}
+            <Text style={styles.diagSectionHeader}>Foreground service</Text>
             <DiagRow
-              label="Token aanwezig"
-              value={
-                diagnostics && diagnostics.lastTokenLength > 0
-                  ? `Ja (${diagnostics.lastTokenLength} tekens)`
-                  : "Nee — log in op de website"
-              }
-              good={!!diagnostics && diagnostics.lastTokenLength > 0}
+              label="Service draait"
+              value={serviceActive ? "Ja ✓" : "Nee ✗"}
+              good={serviceActive}
             />
             <DiagRow
-              label="Token laatst gezien"
-              value={formatTimeAgo(diagnostics?.lastTokenSeenAt ?? null)}
+              label="Locatie permissie"
+              value={locationPermStatus}
+              good={locationPermStatus === "GRANTED"}
+            />
+            <DiagRow
+              label="Background permissie"
+              value={bgPermStatus}
+              good={bgPermStatus === "GRANTED"}
             />
 
+            {/* Knoppen */}
             <View style={styles.modalActions}>
               <TouchableOpacity
                 style={styles.primaryButton}
-                onPress={runWhoamiTest}
+                onPress={forcePushGps}
                 disabled={unitDiagRunning}
                 activeOpacity={0.8}
               >
@@ -896,9 +1142,20 @@ export default function Index() {
                   <ActivityIndicator color="#fff" />
                 ) : (
                   <Text style={styles.primaryButtonText}>
-                    Test whoami-unit nu
+                    Forceer GPS Push nu
                   </Text>
                 )}
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={runWhoamiTest}
+                disabled={unitDiagRunning}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.secondaryButtonText}>
+                  Test whoami-unit
+                </Text>
               </TouchableOpacity>
 
               <TouchableOpacity
@@ -910,12 +1167,32 @@ export default function Index() {
               </TouchableOpacity>
 
               <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={copyDiagToClipboard}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.secondaryButtonText}>
+                  Kopieer naar klembord
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={styles.secondaryButton}
+                onPress={requestWebViewResync}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.secondaryButtonText}>
+                  Vraag webview om re-sync
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
                 style={[styles.secondaryButton, { borderColor: "#ef4444" }]}
                 onPress={clearBridgeUnit}
                 activeOpacity={0.8}
               >
                 <Text style={[styles.secondaryButtonText, { color: "#ef4444" }]}>
-                  Wis bridge eenheid
+                  Wis lokale unit-link
                 </Text>
               </TouchableOpacity>
             </View>

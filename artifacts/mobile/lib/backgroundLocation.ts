@@ -15,6 +15,7 @@ import {
   getTokenExpiresAt,
   invalidateExpiresAtCache,
   refreshSupabaseTokenNative,
+  SUPABASE_ANON_KEY,
   updateAccessToken as _updateAccessToken,
 } from "./supabaseRefresh";
 
@@ -186,6 +187,7 @@ function buildPayload(
   source: string,
   unitId: string | null,
 ): Record<string, unknown> {
+  const isoTime = new Date(location.timestamp).toISOString();
   const body: Record<string, unknown> = {
     latitude: location.coords.latitude,
     longitude: location.coords.longitude,
@@ -194,7 +196,8 @@ function buildPayload(
     altitude_accuracy: location.coords.altitudeAccuracy,
     speed: location.coords.speed,
     heading: location.coords.heading,
-    recorded_at: new Date(location.timestamp).toISOString(),
+    recorded_at: isoTime,
+    timestamp: isoTime, // alias gevraagd door Lovable edge function contract
     source,
   };
   if (unitId) body.unit_id = unitId;
@@ -222,6 +225,7 @@ async function postLocation(
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          apikey: SUPABASE_ANON_KEY,
           Authorization: `Bearer ${accessToken}`,
         },
         body: JSON.stringify(payload),
