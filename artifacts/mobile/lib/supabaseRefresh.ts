@@ -15,7 +15,8 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 // Vind het via: Supabase dashboard → Project Settings → API → "anon public"
 // Plak de volledige sleutel hieronder (begint met "eyJ...").
 // ---------------------------------------------------------------------------
-const SUPABASE_ANON_KEY = "";
+const SUPABASE_ANON_KEY =
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InR4YXV5amtpdnl6Z3hldG1hZGtqIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzE4NTQ4MDQsImV4cCI6MjA4NzQzMDgwNH0.PEm8ItUT-9D1PJLwBXEydKYf-cPUQdQhQdLEnkWC-hk";
 
 const SUPABASE_PROJECT_REF = "txauyjkivyzgxetmadkj";
 const REFRESH_ENDPOINT = `https://${SUPABASE_PROJECT_REF}.supabase.co/auth/v1/token?grant_type=refresh_token`;
