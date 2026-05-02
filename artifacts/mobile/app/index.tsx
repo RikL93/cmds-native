@@ -720,8 +720,36 @@ export default function Index() {
         );
       }),
       CmdsLocation.addListener("onSupabaseTokenRefreshed", (payload) => {
+        // Schrijf de verse tokens naar AsyncStorage zodat de JS GPS-laag
+        // (backgroundLocation.ts) direct met het nieuwe token werkt.
+        const p = payload as {
+          accessToken?: string;
+          refreshToken?: string;
+          expiresAt?: number;
+        };
+        if (p.accessToken && p.refreshToken && p.expiresAt) {
+          AsyncStorage.multiSet([
+            ["cmds.supabase.access_token", p.accessToken],
+            ["cmds.supabaseRefreshToken", p.refreshToken],
+            ["cmds.supabaseTokenExpiresAt", String(p.expiresAt)],
+          ]).catch(() => undefined);
+        }
+        // Injecteer setSession() in de WebView zodat de Supabase JS-client
+        // het nieuwe token overneemt en NIET zelf opnieuw gaat refreshen —
+        // dit is de fix voor de refresh-token race (reproductie #2).
+        const safeAt = JSON.stringify(p.accessToken ?? "");
+        const safeRt = JSON.stringify(p.refreshToken ?? "");
         inject(
-          `window.dispatchEvent(new CustomEvent('onSupabaseTokenRefreshed',{detail:${JSON.stringify(payload)}}));`,
+          `(async function(){try{` +
+            `var at=${safeAt},rt=${safeRt};` +
+            `if(!at||!rt)return;` +
+            `var c=window.__supabase??window.supabase??null;` +
+            `if(c&&c.auth&&typeof c.auth.setSession==='function'){` +
+            `  await c.auth.setSession({access_token:at,refresh_token:rt});` +
+            `}` +
+            `}catch(e){}` +
+            `window.dispatchEvent(new CustomEvent('onSupabaseTokenRefreshed',{detail:${JSON.stringify(payload)}}));` +
+            `})();`,
         );
       }),
       CmdsLocation.addListener("onAuthExpired", () => {
