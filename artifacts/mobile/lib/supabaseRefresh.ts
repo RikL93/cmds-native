@@ -86,8 +86,28 @@ export type RefreshResult = {
  * - Bij 4xx: wist alle tokens (sessie ongeldig), return null.
  * - Bij netwerkfout / 5xx: laat tokens intact, return null (volgende tick
  *   probeert het opnieuw).
+ *
+ * CONCURRENCY LOCK: als er al een refresh in-flight is (bijv. doordat expo-location
+ * na Doze-lift 25 locaties tegelijk aanlevert en elke callback onafhankelijk een
+ * refresh triggert), wachten alle extra callers op dezelfde Promise. Zo wordt het
+ * Supabase rotate-token nooit dubbel geconsumeerd.
  */
+let _refreshInFlight: Promise<RefreshResult | null> | null = null;
+
 export async function refreshSupabaseTokenNative(): Promise<RefreshResult | null> {
+  if (_refreshInFlight !== null) {
+    console.log("[CMDS-GPS] refresh-token: al in-flight, wacht op lopende refresh");
+    return _refreshInFlight;
+  }
+  _refreshInFlight = _doRefresh();
+  try {
+    return await _refreshInFlight;
+  } finally {
+    _refreshInFlight = null;
+  }
+}
+
+async function _doRefresh(): Promise<RefreshResult | null> {
   const refreshToken = await AsyncStorage.getItem(REFRESH_TOKEN_KEY);
   if (!refreshToken) {
     console.log("[CMDS-GPS] refresh-token: geen refresh token in storage");

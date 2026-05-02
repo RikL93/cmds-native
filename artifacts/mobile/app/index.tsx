@@ -554,6 +554,26 @@ export default function Index() {
     return () => sub.remove();
   }, []);
 
+  // Auto-herstart GPS-service zodra de app naar de voorgrond komt en de
+  // service niet meer actief is. Dekt het geval waarbij Doze of een OEM-skin
+  // de foreground service heeft gekilled terwijl het scherm uit was. Omdat
+  // devices elke ~30 min geopend worden, is dit de primaire recovery-path.
+  useEffect(() => {
+    if (!appActive || permissionState !== "granted") return;
+    isBackgroundLocationActive()
+      .then((running) => {
+        if (running) return;
+        const cs = bridgeCallSign ?? undefined;
+        void logIngest("service_state", {
+          serviceRunning: false,
+          source: "foreground_check_dead",
+        });
+        void startBackgroundLocation(cs);
+      })
+      .catch(() => undefined);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [appActive, permissionState]);
+
   // Foreground polling of whoami-unit so the diagnostics screen and the
   // background task always have a fresh "linked" answer cached.
   useEffect(() => {
