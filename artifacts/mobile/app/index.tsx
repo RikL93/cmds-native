@@ -26,6 +26,7 @@ import {
   requestIgnoreBatteryOptimizations,
 } from "@/lib/batteryOptimization";
 import { onBridgeEvent } from "@/lib/bridgeEvents";
+import { CmdsLocation } from "cmds-location";
 import {
   clearDiagnostics,
   diagnosticsPatchFromLinkedStatus,
@@ -692,6 +693,47 @@ export default function Index() {
     return () => unsubs.forEach((fn) => fn());
   }, []);
 
+  // ── Native Kotlin GPS-service events → WebView ────────────────────────────
+  // Subscribet op events van de native CmdsLocation module en stuurt ze als
+  // CustomEvents naar de WebView. Dit is een aanvulling op de TS bridge-events
+  // (lib/bridgeEvents.ts): de native module loopt altijd, ook als de JS
+  // background task gestopt is.
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    const inject = (js: string) => {
+      webViewRef.current?.injectJavaScript(js + "\ntrue;");
+    };
+    const subs = [
+      CmdsLocation.addListener("onLocationPosted", (payload) => {
+        inject(
+          `window.dispatchEvent(new CustomEvent('onLocationPosted',{detail:${JSON.stringify(payload)}}));`,
+        );
+      }),
+      CmdsLocation.addListener("onLocationPostError", (payload) => {
+        inject(
+          `window.dispatchEvent(new CustomEvent('onLocationPostError',{detail:${JSON.stringify(payload)}}));`,
+        );
+      }),
+      CmdsLocation.addListener("onServiceStateChanged", (payload) => {
+        inject(
+          `window.dispatchEvent(new CustomEvent('onServiceStateChanged',{detail:${JSON.stringify(payload)}}));`,
+        );
+      }),
+      CmdsLocation.addListener("onSupabaseTokenRefreshed", (payload) => {
+        inject(
+          `window.dispatchEvent(new CustomEvent('onSupabaseTokenRefreshed',{detail:${JSON.stringify(payload)}}));`,
+        );
+      }),
+      CmdsLocation.addListener("onAuthExpired", () => {
+        inject(
+          `try{if(window.CMDS_NATIVE&&typeof window.CMDS_NATIVE.onAuthExpired==='function')window.CMDS_NATIVE.onAuthExpired();}catch(e){}` +
+            `window.dispatchEvent(new CustomEvent('onAuthExpired',{detail:{}}));`,
+        );
+      }),
+    ].filter(Boolean);
+    return () => subs.forEach((sub) => sub?.remove());
+  }, []);
+
   // After permissions are granted, ask the user to disable battery optimisation
   // so OEM battery killers (Xiaomi/Samsung/Huawei/OnePlus) don't kill the
   // foreground location service with screen off.
@@ -851,6 +893,33 @@ export default function Index() {
             ? message.callSign
             : undefined,
         ).catch(() => undefined);
+        // Start de native Kotlin GPS-service die onafhankelijk van de JS-runtime
+        // draait — dit is de primaire fix voor "stilte met scherm aan".
+        ;(async () => {
+          const [[, accessToken], [, refreshToken], [, expiresAtRaw]] =
+            await AsyncStorage.multiGet([
+              "cmds.supabase.access_token",
+              "cmds.supabaseRefreshToken",
+              "cmds.supabaseTokenExpiresAt",
+            ]);
+          if (!accessToken || !refreshToken) return;
+          await CmdsLocation.startService({
+            callSign:
+              typeof message.callSign === "string" && message.callSign.length > 0
+                ? message.callSign
+                : "Eenheid",
+            unitId,
+            eventId:
+              typeof message.eventId === "string" ? message.eventId : null,
+            organizationId:
+              typeof message.organizationId === "string"
+                ? message.organizationId
+                : null,
+            accessToken,
+            refreshToken,
+            expiresAt: expiresAtRaw ? Number(expiresAtRaw) : 0,
+          });
+        })().catch(() => undefined);
       } else if (message.type === "unit_unlinked") {
         void logIngest("bridge_event", { bridgeEvent: "onUnitUnlinked" });
         const now = new Date().toISOString();
@@ -868,6 +937,7 @@ export default function Index() {
         setUnitOrgId(null);
         console.log("[CMDS-BRIDGE] unit_unlinked → GPS gestopt");
         stopBackgroundLocation().catch(() => undefined);
+        CmdsLocation.stopService().catch(() => undefined);
       } else if (message.type === "auth_cleared") {
         void logIngest("bridge_event", { bridgeEvent: "onAuthCleared" });
         AsyncStorage.multiRemove([
@@ -931,6 +1001,18 @@ export default function Index() {
         // Update in-memory cache immediately — no AsyncStorage round-trip
         // needed before the next POST tick.
         updateAccessToken(freshToken);
+        // Sync naar native Kotlin token-manager zodat de GPS-service
+        // niet op een verlopen token blijft draaien.
+        if (
+          typeof payload?.refreshToken === "string" &&
+          payload.expiresAt != null
+        ) {
+          CmdsLocation.updateTokens(
+            freshToken,
+            payload.refreshToken,
+            payload.expiresAt,
+          ).catch(() => undefined);
+        }
 
         // Persist everything to AsyncStorage in the background.
         (async () => {

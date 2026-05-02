@@ -72,7 +72,8 @@
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true
         }
-      ]
+      ],
+      "./modules/cmds-location/plugin"
     ],
     "experiments": {
       "typedRoutes": true,
