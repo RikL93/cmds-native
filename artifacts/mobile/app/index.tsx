@@ -872,7 +872,7 @@ export default function Index() {
           pairs.push(["cmds_active_unit_event_id", message.eventId]);
         if (typeof message.organizationId === "string")
           pairs.push(["cmds_active_organization_id", message.organizationId]);
-        AsyncStorage.multiSet(pairs).catch(() => undefined);
+        // Synchrone state-updates: kunnen direct, blokkeren niets.
         invalidateLinkedUnitCache();
         setBridgeUnitId(unitId);
         setBridgeCallSign(
@@ -886,16 +886,25 @@ export default function Index() {
         console.log(
           `[CMDS-BRIDGE] unit_linked → unitId=${unitId} callSign=${message.callSign ?? "-"} eventId=${message.eventId ?? "-"} orgId=${message.organizationId ?? "-"}`,
         );
-        // Geef het callSign mee zodat de foreground-service notificatie de
-        // juiste titel toont: "CMDS — {callSign} actief"
-        startBackgroundLocation(
-          typeof message.callSign === "string" && message.callSign.length > 0
-            ? message.callSign
-            : undefined,
-        ).catch(() => undefined);
-        // Start de native Kotlin GPS-service die onafhankelijk van de JS-runtime
-        // draait — dit is de primaire fix voor "stilte met scherm aan".
+        // KRITIEK: await de AsyncStorage-write vóór locatiediensten starten.
+        // Zonder await kan de foreground GPS-watcher (5s) of het background
+        // task een POST doen terwijl cmds_active_unit_id nog null is →
+        // bridge path wordt gemist → whoami-unit fallback → "geen gekoppelde
+        // eenheid" skip. Door te wachten garanderen we dat de allereerste POST
+        // al via de bridge path gaat (direct POST met unit_id, geen whoami).
         ;(async () => {
+          await AsyncStorage.multiSet(pairs);
+
+          // Start locatiediensten PAS na de write — beide services lezen
+          // cmds_active_unit_id uit AsyncStorage bij hun eerste POST.
+          startBackgroundLocation(
+            typeof message.callSign === "string" && message.callSign.length > 0
+              ? message.callSign
+              : undefined,
+          ).catch(() => undefined);
+
+          // Start de native Kotlin GPS-service die onafhankelijk van de
+          // JS-runtime draait — primaire fix voor "stilte met scherm aan".
           const [[, accessToken], [, refreshToken], [, expiresAtRaw]] =
             await AsyncStorage.multiGet([
               "cmds.supabase.access_token",
