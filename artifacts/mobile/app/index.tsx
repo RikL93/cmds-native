@@ -43,6 +43,12 @@ import {
   invalidateLinkedUnitCache,
   type LinkedUnitStatus,
 } from "@/lib/linkedUnit";
+import {
+  clearIngestLog,
+  getIngestLog,
+  logIngest,
+  type IngestLogEntry,
+} from "@/lib/ingestLog";
 
 const BATTERY_PROMPT_FLAG_KEY = "cmds.askedBatteryOptimization";
 
@@ -143,13 +149,32 @@ const INJECTED_BRIDGE = `
       } catch (e) {}
     },
 
-    // CRITICAL FIX: Lovable calls with POSITIONAL args, not an object.
-    // onUnitLinked(unitId, callSign, eventId, organizationId)
-    onUnitLinked: function(unitId, callSign, eventId, organizationId) {
+    // DUAL SIGNATURE: Lovable's cmdsNative.ts kan beide aanroepen:
+    //   object-vorm:    onUnitLinked({unitId, callSign, eventId, organizationId})
+    //   positional-vorm: onUnitLinked(unitId, callSign, eventId, organizationId)
+    // We ondersteunen BEIDE zodat zowel oude als nieuwe builds werken.
+    onUnitLinked: function(unitIdOrPayload, callSign, eventId, organizationId) {
       try {
-        if (!unitId) return;
-        console.log('[CMDS-BRIDGE] onUnitLinked unitId=' + unitId + ' callSign=' + (callSign || '-'));
-        send({ type: 'unit_linked', unitId: unitId, callSign: callSign || null, eventId: eventId || null, organizationId: organizationId || null });
+        var unitId, cs, eid, orgId;
+        if (unitIdOrPayload && typeof unitIdOrPayload === 'object') {
+          // Object-vorm: {unitId, callSign, eventId, organizationId}
+          unitId = unitIdOrPayload.unitId;
+          cs = unitIdOrPayload.callSign;
+          eid = unitIdOrPayload.eventId;
+          orgId = unitIdOrPayload.organizationId;
+        } else {
+          // Positional-vorm
+          unitId = unitIdOrPayload;
+          cs = callSign;
+          eid = eventId;
+          orgId = organizationId;
+        }
+        if (!unitId) {
+          console.log('[CMDS-BRIDGE] onUnitLinked: unitId ontbreekt — genegeerd');
+          return;
+        }
+        console.log('[CMDS-BRIDGE] onUnitLinked unitId=' + unitId + ' callSign=' + (cs || '-'));
+        send({ type: 'unit_linked', unitId: unitId, callSign: cs || null, eventId: eid || null, organizationId: orgId || null });
       } catch (e) {}
     },
 
@@ -183,6 +208,22 @@ const INJECTED_BRIDGE = `
   syncToken();
   setInterval(syncToken, 5000);
   window.addEventListener('storage', syncToken);
+
+  // Op page-load: vraag de webview de actieve eenheid opnieuw te sturen.
+  // Lovable luistert op 'cmds-native-request-unit-sync' en roept dan
+  // opnieuw onUnitLinked aan als er een actieve unit geselecteerd is.
+  function dispatchUnitResync() {
+    try {
+      window.dispatchEvent(new Event('cmds-native-request-unit-sync'));
+      console.log('[CMDS-BRIDGE] cmds-native-request-unit-sync dispatched');
+    } catch(e) {}
+  }
+  if (document.readyState === 'loading') {
+    window.addEventListener('DOMContentLoaded', dispatchUnitResync);
+  } else {
+    // Pagina al geladen — direct dispatchen (ook bij elke injectedJavaScript heruitvoering)
+    dispatchUnitResync();
+  }
 
   window.CMDS_NATIVE._receiveLocation = function(coords) {
     try {
@@ -268,6 +309,10 @@ export default function Index() {
   const [bgPermStatus, setBgPermStatus] = useState<string>("onbekend");
   const [cachedLinkedStatus, setCachedLinkedStatus] =
     useState<LinkedUnitStatus | null>(null);
+
+  // Ingest diagnose log state
+  const [showIngestDiag, setShowIngestDiag] = useState(false);
+  const [ingestLogEntries, setIngestLogEntries] = useState<IngestLogEntry[]>([]);
 
   const refreshDiagnostics = useCallback(async () => {
     const [d, active, uid, cs] = await Promise.all([
@@ -460,6 +505,28 @@ export default function Index() {
     webViewRef.current?.injectJavaScript(js);
     setUnitDiagResult("Re-sync verzoek verstuurd naar WebView.");
   }, []);
+
+  const refreshIngestLog = useCallback(async () => {
+    const entries = await getIngestLog();
+    setIngestLogEntries(entries);
+  }, []);
+
+  const clearIngestLogCb = useCallback(async () => {
+    await clearIngestLog();
+    setIngestLogEntries([]);
+  }, []);
+
+  const copyIngestLog = useCallback(async () => {
+    const text = JSON.stringify(ingestLogEntries, null, 2);
+    await Share.share({ message: text, title: "CMDS Ingest Log" });
+  }, [ingestLogEntries]);
+
+  useEffect(() => {
+    if (!showIngestDiag) return;
+    void refreshIngestLog();
+    const handle = setInterval(() => void refreshIngestLog(), 2000);
+    return () => clearInterval(handle);
+  }, [showIngestDiag, refreshIngestLog]);
 
   useEffect(() => {
     if (!showDiagnostics) return;
@@ -660,6 +727,11 @@ export default function Index() {
             ? message.unitId
             : null;
         if (!unitId) return;
+        void logIngest("bridge_event", {
+          bridgeEvent: "onUnitLinked",
+          unitId,
+          source: message.callSign ?? null,
+        });
         const now = new Date().toISOString();
         const pairs: [string, string][] = [
           ["cmds_active_unit_id", unitId],
@@ -687,6 +759,7 @@ export default function Index() {
         );
         startBackgroundLocation().catch(() => undefined);
       } else if (message.type === "unit_unlinked") {
+        void logIngest("bridge_event", { bridgeEvent: "onUnitUnlinked" });
         const now = new Date().toISOString();
         AsyncStorage.multiRemove([
           "cmds_active_unit_id",
@@ -703,6 +776,7 @@ export default function Index() {
         console.log("[CMDS-BRIDGE] unit_unlinked → GPS gestopt");
         stopBackgroundLocation().catch(() => undefined);
       } else if (message.type === "auth_cleared") {
+        void logIngest("bridge_event", { bridgeEvent: "onAuthCleared" });
         AsyncStorage.multiRemove([
           "cmds.supabase.access_token",
           "cmds.supabaseRefreshToken",
@@ -736,6 +810,19 @@ export default function Index() {
         // webapp pushes the fresh token the moment Supabase auto-refreshes,
         // so the native POST loop gets the new token without waiting for the
         // next syncToken polling tick.
+        void logIngest("token_refresh", {
+          bridgeEvent: "onSupabaseTokenRefreshed",
+          tokenExpiresIn:
+            (message.payload as { expiresAt?: number } | null)?.expiresAt !=
+            null
+              ? Math.round(
+                  ((message.payload as { expiresAt: number }).expiresAt *
+                    1000 -
+                    Date.now()) /
+                    1000,
+                )
+              : undefined,
+        });
         const payload = message.payload as {
           accessToken?: string;
           refreshToken?: string | null;
@@ -938,6 +1025,15 @@ export default function Index() {
         </View>
       )}
 
+      {/* Ingest diagnose knop */}
+      <TouchableOpacity
+        style={[styles.diagButton, { bottom: insets.bottom + 12, right: 160 }]}
+        onPress={() => setShowIngestDiag(true)}
+        activeOpacity={0.8}
+      >
+        <Text style={styles.diagButtonText}>LOG</Text>
+      </TouchableOpacity>
+
       {/* Unit linking diagnose knop */}
       <TouchableOpacity
         style={[styles.diagButton, { bottom: insets.bottom + 12, right: 80 }]}
@@ -955,6 +1051,124 @@ export default function Index() {
       >
         <Text style={styles.diagButtonText}>GPS</Text>
       </TouchableOpacity>
+
+      {/* ── Ingest Diagnose modal ───────────────────────────────────── */}
+      <Modal
+        visible={showIngestDiag}
+        animationType="slide"
+        onRequestClose={() => setShowIngestDiag(false)}
+      >
+        <View
+          style={[
+            styles.modalContainer,
+            { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 },
+          ]}
+        >
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>Ingest Diagnose</Text>
+            <TouchableOpacity
+              onPress={() => setShowIngestDiag(false)}
+              style={styles.modalClose}
+            >
+              <Text style={styles.modalCloseText}>Sluiten</Text>
+            </TouchableOpacity>
+          </View>
+
+          {/* Status summary */}
+          <View style={styles.ingestStatusBar}>
+            <Text style={styles.ingestStatusText}>
+              Unit: {bridgeUnitId ? `${bridgeUnitId.slice(0, 8)}…` : "—"}
+            </Text>
+            <Text style={styles.ingestStatusText}>
+              Token:{" "}
+              {tokenExpiresAt
+                ? `${Math.max(0, Math.round((tokenExpiresAt * 1000 - Date.now()) / 1000))}s`
+                : "ontbreekt"}
+            </Text>
+            <Text style={styles.ingestStatusText}>
+              Service: {serviceActive ? "running ✓" : "stopped ✗"}
+            </Text>
+          </View>
+
+          {/* Actie-knoppen */}
+          <View style={styles.ingestButtonRow}>
+            <TouchableOpacity
+              style={styles.ingestActionButton}
+              onPress={() => void refreshIngestLog()}
+            >
+              <Text style={styles.ingestActionText}>Refresh</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.ingestActionButton}
+              onPress={() => void clearIngestLogCb()}
+            >
+              <Text style={styles.ingestActionText}>Wis log</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.ingestActionButton}
+              onPress={() => void copyIngestLog()}
+            >
+              <Text style={styles.ingestActionText}>Kopieer</Text>
+            </TouchableOpacity>
+          </View>
+
+          <Text style={styles.ingestCount}>
+            {ingestLogEntries.length} entries (nieuwste eerst)
+          </Text>
+
+          <ScrollView>
+            {[...ingestLogEntries].reverse().map((entry, i) => {
+              const isSuccess =
+                entry.phase === "post_response" &&
+                entry.detail.httpStatus != null &&
+                entry.detail.httpStatus < 400;
+              const isError =
+                entry.phase === "post_response" &&
+                (entry.detail.error != null ||
+                  (entry.detail.httpStatus != null &&
+                    entry.detail.httpStatus >= 400));
+              const isSkip = entry.phase === "skip";
+              const textColor = isSuccess
+                ? "#22c55e"
+                : isError
+                  ? "#ef4444"
+                  : isSkip
+                    ? "#eab308"
+                    : "#64748b";
+              const lines: string[] = [
+                `[${entry.ts.slice(11, 23)}] ${entry.phase.toUpperCase()}` +
+                  (entry.detail.httpStatus != null
+                    ? ` HTTP ${entry.detail.httpStatus}`
+                    : "") +
+                  (entry.detail.skipReason
+                    ? ` — ${entry.detail.skipReason}`
+                    : "") +
+                  (entry.detail.bridgeEvent
+                    ? ` — ${entry.detail.bridgeEvent}`
+                    : "") +
+                  (entry.detail.error ? ` ERR: ${entry.detail.error}` : "") +
+                  (entry.detail.serviceRunning != null
+                    ? ` running=${entry.detail.serviceRunning}`
+                    : "") +
+                  (entry.detail.unitId !== undefined
+                    ? ` uid=${entry.detail.unitId ? entry.detail.unitId.slice(0, 8) : "null"}`
+                    : "") +
+                  (entry.detail.source ? ` src=${entry.detail.source}` : ""),
+              ];
+              if (entry.detail.responseBody) {
+                lines.push(entry.detail.responseBody.slice(0, 120));
+              }
+              return (
+                <View key={i} style={styles.ingestEntry}>
+                  <Text style={[styles.ingestEntryText, { color: textColor }]}>
+                    {lines.join("\n")}
+                  </Text>
+                </View>
+              );
+            })}
+          </ScrollView>
+        </View>
+      </Modal>
 
       {/* ── Unit linking diagnose modal ─────────────────────────────── */}
       <Modal
@@ -1644,5 +1858,52 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomColor: "#1e3a6e",
+  },
+  ingestStatusBar: {
+    backgroundColor: "#0f172a",
+    padding: 12,
+    flexDirection: "row" as const,
+    justifyContent: "space-between" as const,
+    flexWrap: "wrap" as const,
+    marginBottom: 2,
+    borderBottomWidth: 1,
+    borderBottomColor: "#1e3a6e",
+  },
+  ingestStatusText: {
+    color: "#94a3b8",
+    fontSize: 11,
+  },
+  ingestButtonRow: {
+    flexDirection: "row" as const,
+    padding: 8,
+    gap: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: "#1e3a6e",
+  },
+  ingestActionButton: {
+    flex: 1,
+    backgroundColor: "#1e293b",
+    padding: 8,
+    borderRadius: 6,
+    alignItems: "center" as const,
+  },
+  ingestActionText: {
+    color: "#e2e8f0",
+    fontSize: 12,
+  },
+  ingestCount: {
+    color: "#64748b",
+    fontSize: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+  },
+  ingestEntry: {
+    padding: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "#1e293b",
+  },
+  ingestEntryText: {
+    fontSize: 10,
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
   },
 });

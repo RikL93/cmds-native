@@ -18,6 +18,7 @@ import {
   SUPABASE_ANON_KEY,
   updateAccessToken as _updateAccessToken,
 } from "./supabaseRefresh";
+import { logIngest } from "./ingestLog";
 
 // Re-export updateAccessToken so app/index.tsx can keep importing it from here.
 export { updateAccessToken } from "./supabaseRefresh";
@@ -197,7 +198,9 @@ function buildPayload(
     speed: location.coords.speed,
     heading: location.coords.heading,
     recorded_at: isoTime,
-    timestamp: isoTime, // alias gevraagd door Lovable edge function contract
+    // CRITICAL FIX: edge function verwacht timestamp als number (ms), niet als ISO string.
+    // Fout was: {"error":"Invalid body","details":{"timestamp":["Expected number, received string"]}}
+    timestamp: location.timestamp, // number (ms epoch)
     source,
   };
   if (unitId) body.unit_id = unitId;
@@ -216,6 +219,14 @@ async function postLocation(
   console.log(
     `[CMDS-GPS] before-fetch ingest-location lat=${payload.latitude} lng=${payload.longitude} source=${source} tokenLen=${accessToken.length}`,
   );
+  void logIngest("post_attempt", {
+    url: LOCATION_ENDPOINT,
+    hasToken: true,
+    unitId: typeof payload.unit_id === "string" ? payload.unit_id : null,
+    lat: payload.latitude as number,
+    lng: payload.longitude as number,
+    source,
+  });
   try {
     const ctrl = new AbortController();
     const abortTimer = setTimeout(() => ctrl.abort(), 15_000);
@@ -245,6 +256,11 @@ async function postLocation(
       `[CMDS-GPS] after-fetch ingest-location status=${response.status} ms=${took} body=${bodyText.slice(0, 120)} source=${source}`,
     );
     const current = await getDiagnostics();
+    void logIngest("post_response", {
+      httpStatus: response.status,
+      responseBody: bodyText.slice(0, 500),
+      source,
+    });
     if (response.ok) {
       await patchDiagnostics({
         lastPostAt: new Date().toISOString(),
@@ -271,6 +287,7 @@ async function postLocation(
     console.log(
       `[CMDS-GPS] POST /ingest-location → NETWORK ERROR ${errMsg}, took=${took}ms (source=${source})`,
     );
+    void logIngest("post_response", { error: errMsg, source });
     const current = await getDiagnostics();
     await patchDiagnostics({
       lastPostAt: new Date().toISOString(),
@@ -287,6 +304,7 @@ async function postLocation(
 async function recordSkip(reason: string, source: string): Promise<void> {
   const current = await getDiagnostics();
   console.log(`[CMDS-GPS] SKIP /ingest-location → ${reason} (source=${source})`);
+  void logIngest("skip", { skipReason: reason, source });
   await patchDiagnostics({
     postSkippedCount: current.postSkippedCount + 1,
     lastSkipReason: reason,
@@ -483,6 +501,7 @@ export async function startBackgroundLocation(): Promise<void> {
     return;
   }
 
+  void logIngest("service_state", { serviceRunning: true });
   await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
     accuracy: Location.Accuracy.High,
     timeInterval: 30_000,
@@ -505,6 +524,7 @@ export async function stopBackgroundLocation(): Promise<void> {
   const isStarted =
     await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
   if (isStarted) {
+    void logIngest("service_state", { serviceRunning: false });
     await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
   }
 }
