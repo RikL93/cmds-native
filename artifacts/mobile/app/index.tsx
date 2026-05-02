@@ -25,6 +25,7 @@ import {
   openAppDetailsSettings,
   requestIgnoreBatteryOptimizations,
 } from "@/lib/batteryOptimization";
+import { onBridgeEvent } from "@/lib/bridgeEvents";
 import {
   clearDiagnostics,
   diagnosticsPatchFromLinkedStatus,
@@ -634,6 +635,43 @@ export default function Index() {
       .catch(() => undefined);
   }, [permissionState]);
 
+  // ── Bridge events: native → WebView ─────────────────────────────────────
+  // Subscribet op bridge-events (onLocationPosted, onLocationPostError,
+  // onSupabaseTokenRefreshed, onAuthExpired) en injecteert ze als
+  // CustomEvents in de WebView zodat de Lovable webapp ze kan verwerken.
+  // Werkt alleen als de WebView geladen is en de app in de voorgrond staat.
+  useEffect(() => {
+    const inject = (js: string) => {
+      webViewRef.current?.injectJavaScript(js + "\ntrue;");
+    };
+
+    const unsubs = [
+      onBridgeEvent("onLocationPosted", (payload) => {
+        inject(
+          `window.dispatchEvent(new CustomEvent('onLocationPosted',{detail:${JSON.stringify(payload)}}));`,
+        );
+      }),
+      onBridgeEvent("onLocationPostError", (payload) => {
+        inject(
+          `window.dispatchEvent(new CustomEvent('onLocationPostError',{detail:${JSON.stringify(payload)}}));`,
+        );
+      }),
+      onBridgeEvent("onSupabaseTokenRefreshed", (payload) => {
+        inject(
+          `window.dispatchEvent(new CustomEvent('onSupabaseTokenRefreshed',{detail:${JSON.stringify(payload)}}));`,
+        );
+      }),
+      onBridgeEvent("onAuthExpired", () => {
+        inject(
+          `try{if(window.CMDS_NATIVE&&typeof window.CMDS_NATIVE.onAuthExpired==='function')window.CMDS_NATIVE.onAuthExpired();}catch(e){}` +
+            `window.dispatchEvent(new CustomEvent('onAuthExpired',{detail:{}}));`,
+        );
+      }),
+    ];
+
+    return () => unsubs.forEach((fn) => fn());
+  }, []);
+
   // After permissions are granted, ask the user to disable battery optimisation
   // so OEM battery killers (Xiaomi/Samsung/Huawei/OnePlus) don't kill the
   // foreground location service with screen off.
@@ -786,7 +824,13 @@ export default function Index() {
         console.log(
           `[CMDS-BRIDGE] unit_linked → unitId=${unitId} callSign=${message.callSign ?? "-"} eventId=${message.eventId ?? "-"} orgId=${message.organizationId ?? "-"}`,
         );
-        startBackgroundLocation().catch(() => undefined);
+        // Geef het callSign mee zodat de foreground-service notificatie de
+        // juiste titel toont: "CMDS — {callSign} actief"
+        startBackgroundLocation(
+          typeof message.callSign === "string" && message.callSign.length > 0
+            ? message.callSign
+            : undefined,
+        ).catch(() => undefined);
       } else if (message.type === "unit_unlinked") {
         void logIngest("bridge_event", { bridgeEvent: "onUnitUnlinked" });
         const now = new Date().toISOString();

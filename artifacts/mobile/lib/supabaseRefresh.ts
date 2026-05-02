@@ -10,6 +10,8 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
+import { emitBridgeEvent } from "./bridgeEvents";
+
 // ---------------------------------------------------------------------------
 // Supabase anon key (public — veilig om in te hardcoden, net als de URL).
 // Vind het via: Supabase dashboard → Project Settings → API → "anon public"
@@ -142,6 +144,13 @@ export async function refreshSupabaseTokenNative(): Promise<RefreshResult | null
       console.log(
         `[CMDS-GPS] refresh-token OK — nieuw token voor user=${body.user.id} expires=${body.expires_at}`,
       );
+      // Bridge event → WebView zodat de webapp weet dat het token ververst is.
+      // De webapp kan hierop reageren door bijv. de token-status indicator bij
+      // te werken. Werkt alleen vanuit foreground context.
+      emitBridgeEvent("onSupabaseTokenRefreshed", {
+        expiresAt: body.expires_at,
+        userId: body.user.id,
+      });
       return {
         accessToken: body.access_token,
         refreshToken: body.refresh_token,
@@ -161,6 +170,8 @@ export async function refreshSupabaseTokenNative(): Promise<RefreshResult | null
       ]);
       updateAccessToken(null);
       invalidateExpiresAtCache();
+      // Bridge event → WebView: laat de webapp een relogin-scherm tonen.
+      emitBridgeEvent("onAuthExpired", {});
       return null;
     }
 

@@ -19,6 +19,8 @@ import {
   updateAccessToken as _updateAccessToken,
 } from "./supabaseRefresh";
 import { logIngest } from "./ingestLog";
+import { emitBridgeEvent } from "./bridgeEvents";
+import { drainQueue, enqueueLocation } from "./locationQueue";
 
 // Re-export updateAccessToken so app/index.tsx can keep importing it from here.
 export { updateAccessToken } from "./supabaseRefresh";
@@ -88,6 +90,10 @@ const DEFAULT_DIAGNOSTICS: Diagnostics = {
 // getCurrentPositionAsync(), which can hang for 30-60s without a satellite fix.
 // ---------------------------------------------------------------------------
 let _lastKnownLocation: Location.LocationObject | null = null;
+
+// Bewaar het actieve callSign zodat startBackgroundLocation() weet of de
+// foreground-service notificatie bijgewerkt moet worden.
+let _activeCallSign: string | null = null;
 
 // Throttle: postForegroundLocation() is now called directly from the watcher
 // callback (every ~5s). We only actually POST every 10s so the backend sees
@@ -270,6 +276,14 @@ async function postLocation(
         lastPostSource: source,
         postSuccessCount: current.postSuccessCount + 1,
       });
+      // Bridge event → WebView (ingest-diagnose panel / map status indicator).
+      // Werkt alleen vanuit foreground context; achtergrond-tasks negeren dit.
+      emitBridgeEvent("onLocationPosted", {
+        status: response.status,
+        source,
+        lat: payload.latitude,
+        lng: payload.longitude,
+      });
     } else {
       await patchDiagnostics({
         lastPostAt: new Date().toISOString(),
@@ -279,6 +293,15 @@ async function postLocation(
         lastPostSource: source,
         postFailureCount: current.postFailureCount + 1,
       });
+      // Niet-netwerk fout (bijv. 400, 500) — willRetry=false, niet enqueueable
+      if (source !== "queue-retry") {
+        emitBridgeEvent("onLocationPostError", {
+          status: response.status,
+          message: `HTTP ${response.status}`,
+          willRetry: false,
+          source,
+        });
+      }
     }
     return response.status;
   } catch (e) {
@@ -385,6 +408,15 @@ export async function postLocationIfLinked(
         console.log("[CMDS-GPS] AUTH FAILED — refresh exhausted (bridge pad)");
       }
     }
+
+    // ── Queue/drain na bridge pad ────────────────────────────────────────
+    if (status === null) {
+      // Netwerkverlies — bewaar voor later
+      await enqueueLocation(payload, accessToken, source);
+    } else if (status >= 200 && status < 300 && source !== "queue-retry") {
+      // POST gelukt → spoel pending queue door (non-blocking)
+      void drainQueue((p, t, s) => postLocation(p, t, s), accessToken);
+    }
     return;
   }
 
@@ -450,6 +482,15 @@ export async function postLocationIfLinked(
       console.log("[CMDS-GPS] AUTH FAILED — refresh exhausted");
     }
   }
+
+  // ── Queue/drain na whoami pad ────────────────────────────────────────────
+  if (status === null) {
+    // Netwerkverlies — bewaar voor later
+    await enqueueLocation(payload, accessToken, source);
+  } else if (status >= 200 && status < 300 && source !== "queue-retry") {
+    // POST gelukt → spoel pending queue door (non-blocking)
+    void drainQueue((p, t, s) => postLocation(p, t, s), accessToken);
+  }
 }
 
 if (Platform.OS !== "web" && !TaskManager.isTaskDefined(LOCATION_TASK_NAME)) {
@@ -495,27 +536,56 @@ if (Platform.OS !== "web" && !TaskManager.isTaskDefined(LOCATION_TASK_NAME)) {
   });
 }
 
-export async function startBackgroundLocation(): Promise<void> {
+/**
+ * Start (of herstart) de achtergrond-locatieservice.
+ *
+ * @param callSign  Optioneel: call sign van de gekoppelde eenheid, bijv.
+ *                  "DELTA 1". Wordt getoond in de persistent notification
+ *                  als titel "CMDS — DELTA 1 actief". Als de service al
+ *                  draait met hetzelfde callSign, wordt hij NIET herstart.
+ *                  Bij een nieuw callSign wordt de service kort gestopt en
+ *                  opnieuw gestart zodat de notificatietitel bijgewerkt wordt.
+ */
+export async function startBackgroundLocation(
+  callSign?: string,
+): Promise<void> {
   if (Platform.OS === "web") return;
 
   const alreadyStarted =
     await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+
   if (alreadyStarted) {
-    return;
+    // Geen callSign-wijziging — niets te doen
+    if (!callSign || callSign === _activeCallSign) return;
+    // Nieuw callSign — stop de service om de notificatietitel bij te werken
+    void logIngest("service_state", {
+      serviceRunning: false,
+      source: "callSign_update",
+    });
+    await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
   }
 
-  void logIngest("service_state", { serviceRunning: true });
+  _activeCallSign = callSign ?? null;
+  const notifTitle = callSign ? `CMDS — ${callSign} actief` : "CMDS deelt je locatie";
+
+  void logIngest("service_state", {
+    serviceRunning: true,
+    source: callSign ?? undefined,
+  });
   await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
     accuracy: Location.Accuracy.High,
-    timeInterval: 30_000,
+    // KRITIEK: 10s interval — was 30s. Elke 10s een fix ook bij stilstand.
+    timeInterval: 10_000,
     distanceInterval: 0,
-    deferredUpdatesInterval: 30_000,
+    // deferredUpdatesInterval op 10s voorkomt dat Android updates batcht
+    // en vertraagd aanlevert tijdens Doze-mode.
+    deferredUpdatesInterval: 10_000,
+    deferredUpdatesDistance: 0,
     showsBackgroundLocationIndicator: true,
     pausesUpdatesAutomatically: false,
     foregroundService: {
-      notificationTitle: "CMDS deelt je locatie",
-      notificationBody:
-        "GPS wordt op de achtergrond gedeeld met cmdsevent.nl.",
+      notificationTitle: notifTitle,
+      notificationBody: "Locatie wordt gedeeld met de meldkamer.",
       notificationColor: "#0b1d3a",
     },
   });
