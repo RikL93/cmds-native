@@ -1,6 +1,32 @@
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import Constants from "expo-constants";
 import * as IntentLauncher from "expo-intent-launcher";
 import { Platform } from "react-native";
+
+// Wordt op "true" gezet zodra de gebruiker de batterijoptimalisatie-flow
+// heeft doorlopen (tik op "Instellen"). We bewaren dit in AsyncStorage zodat
+// we op elke unit-koppeling kunnen re-checken en een banner kunnen tonen.
+const BATTERY_OPT_GRANTED_KEY = "cmds.batteryOptGranted";
+
+/**
+ * Geeft true als de gebruiker eerder de batterijoptimalisatie-flow
+ * heeft doorlopen (tik op "Instellen" gevolgd door systeem-dialog).
+ * Op iOS altijd true (niet van toepassing).
+ */
+export async function isIgnoringBatteryOptimizationsGranted(): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+  const val = await AsyncStorage.getItem(BATTERY_OPT_GRANTED_KEY);
+  return val === "1";
+}
+
+/**
+ * Markeer dat de gebruiker de batterijoptimalisatie-dialog heeft geopend.
+ * We nemen aan dat de gebruiker "Toestaan" heeft getikt; we kunnen dit
+ * niet verificeren zonder custom native code.
+ */
+export async function markBatteryOptGranted(): Promise<void> {
+  await AsyncStorage.setItem(BATTERY_OPT_GRANTED_KEY, "1");
+}
 
 /**
  * Returns the Android package id for this build (e.g. "nl.cmds.app").

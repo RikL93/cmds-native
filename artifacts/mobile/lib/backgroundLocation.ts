@@ -337,9 +337,12 @@ export async function postLocationIfLinked(
   // ── Proactieve refresh ──────────────────────────────────────────────────
   const expiresAt = await getTokenExpiresAt();
   const nowSec = Math.floor(Date.now() / 1000);
-  if (expiresAt !== null && expiresAt - nowSec < 120) {
+  // Refresh proactief als token binnen 30 minuten verloopt. Dit zorgt ervoor
+  // dat het token wordt ververst zolang het scherm nog aan is, zodat posts
+  // na scherm-uit niet falen met "JWT has expired".
+  if (expiresAt !== null && expiresAt - nowSec < 1800) {
     console.log(
-      `[CMDS-GPS] token verloopt over ${expiresAt - nowSec}s — proactieve refresh`,
+      `[CMDS-GPS] token verloopt over ${expiresAt - nowSec}s — proactieve refresh (drempel 1800s)`,
     );
     const refreshed = await refreshSupabaseTokenNative();
     if (refreshed) {

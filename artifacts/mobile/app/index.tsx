@@ -8,6 +8,7 @@ import {
   type AppStateStatus,
   Linking,
   Modal,
+  PermissionsAndroid,
   Platform,
   ScrollView,
   Share,
@@ -19,6 +20,8 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
+  isIgnoringBatteryOptimizationsGranted,
+  markBatteryOptGranted,
   openAppDetailsSettings,
   requestIgnoreBatteryOptimizations,
 } from "@/lib/batteryOptimization";
@@ -314,6 +317,10 @@ export default function Index() {
   const [showIngestDiag, setShowIngestDiag] = useState(false);
   const [ingestLogEntries, setIngestLogEntries] = useState<IngestLogEntry[]>([]);
 
+  // Battery optimalisatie: bijhouden of de gebruiker de flow heeft doorlopen.
+  // Wordt gebruikt voor de waarschuwingsbanner als unit gekoppeld is.
+  const [batteryOptGranted, setBatteryOptGranted] = useState(true);
+
   const refreshDiagnostics = useCallback(async () => {
     const [d, active, uid, cs] = await Promise.all([
       getDiagnostics(),
@@ -594,6 +601,15 @@ export default function Index() {
         }
       }
 
+      // Android 13+ (API 33): notificatietoestemming nodig voor zichtbare
+      // foreground service notificatie. Zonder dit is de notificatie onzichtbaar
+      // en kan Android de service als achtergrondproces behandelen → Doze-mode.
+      if (Platform.OS === "android" && Platform.Version >= 33) {
+        await PermissionsAndroid.request(
+          PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS,
+        );
+      }
+
       setPermissionState("granted");
     } catch {
       setPermissionState("denied");
@@ -610,33 +626,41 @@ export default function Index() {
     startBackgroundLocation().catch(() => undefined);
   }, [permissionState]);
 
-  // After permissions are granted, ask the user (once) to disable battery
-  // optimisation so OEM battery killers (Xiaomi/Samsung/Huawei) don't shut
-  // down the foreground service.
+  // Check battery optimisation state on mount and whenever permissions change.
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    isIgnoringBatteryOptimizationsGranted()
+      .then((granted) => setBatteryOptGranted(granted))
+      .catch(() => undefined);
+  }, [permissionState]);
+
+  // After permissions are granted, ask the user to disable battery optimisation
+  // so OEM battery killers (Xiaomi/Samsung/Huawei/OnePlus) don't kill the
+  // foreground location service with screen off.
+  // Key change: "Later" no longer permanently marks as asked — the user will
+  // be re-prompted on next app start. Only "Instellen" marks it as completed.
   useEffect(() => {
     if (permissionState !== "granted" || Platform.OS !== "android") return;
     let cancelled = false;
     (async () => {
-      const asked = await AsyncStorage.getItem(BATTERY_PROMPT_FLAG_KEY);
-      if (asked === "1" || cancelled) return;
+      const alreadyGranted = await isIgnoringBatteryOptimizationsGranted();
+      if (alreadyGranted || cancelled) return;
       Alert.alert(
         "Houd CMDS draaien",
-        "Voor betrouwbare GPS-deling moet CMDS uitgesloten worden van batterij­optimalisatie. Tik 'Toestaan' in het volgende scherm.",
+        "GPS met scherm uit werkt alleen als CMDS uitgesloten is van batterijoptimalisatie. " +
+          "Tik 'Toestaan' op het volgende scherm om te zorgen dat GPS ook met vergrendeld scherm blijft werken.",
         [
           {
             text: "Later",
             style: "cancel",
-            onPress: () => {
-              AsyncStorage.setItem(BATTERY_PROMPT_FLAG_KEY, "1").catch(
-                () => undefined,
-              );
-            },
+            // Bewust geen flag zetten — bij volgende start opnieuw vragen.
           },
           {
             text: "Instellen",
             onPress: async () => {
               await requestIgnoreBatteryOptimizations();
-              await AsyncStorage.setItem(BATTERY_PROMPT_FLAG_KEY, "1");
+              await markBatteryOptGranted();
+              setBatteryOptGranted(true);
             },
           },
         ],
@@ -732,6 +756,11 @@ export default function Index() {
           unitId,
           source: message.callSign ?? null,
         });
+        // Re-check battery optimalisatie bij elke unit-koppeling.
+        // Als niet granted → banner verschijnt automatisch in de UI.
+        isIgnoringBatteryOptimizationsGranted()
+          .then((granted) => setBatteryOptGranted(granted))
+          .catch(() => undefined);
         const now = new Date().toISOString();
         const pairs: [string, string][] = [
           ["cmds_active_unit_id", unitId],
@@ -908,7 +937,8 @@ export default function Index() {
 
   const handleRequestBatteryOptimization = useCallback(async () => {
     await requestIgnoreBatteryOptimizations();
-    await AsyncStorage.setItem(BATTERY_PROMPT_FLAG_KEY, "1");
+    await markBatteryOptGranted();
+    setBatteryOptGranted(true);
   }, []);
 
   const handleOpenAppSettings = useCallback(async () => {
@@ -1024,6 +1054,24 @@ export default function Index() {
           <ActivityIndicator size="large" color="#3b82f6" />
         </View>
       )}
+
+      {/* ── Battery opt-out waarschuwingsbanner ────────────────────── */}
+      {Platform.OS === "android" &&
+        bridgeUnitId !== null &&
+        !batteryOptGranted && (
+          <TouchableOpacity
+            style={[
+              styles.batteryBanner,
+              { top: insets.top + 4 },
+            ]}
+            onPress={handleRequestBatteryOptimization}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.batteryBannerText}>
+              ⚠️ GPS stopt met scherm uit — tik om batterijoptimalisatie uit te schakelen
+            </Text>
+          </TouchableOpacity>
+        )}
 
       {/* Ingest diagnose knop */}
       <TouchableOpacity
@@ -1905,5 +1953,26 @@ const styles = StyleSheet.create({
   ingestEntryText: {
     fontSize: 10,
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+  },
+  batteryBanner: {
+    position: "absolute",
+    left: 12,
+    right: 12,
+    backgroundColor: "#92400e",
+    borderRadius: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    zIndex: 100,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.4,
+    shadowRadius: 4,
+    elevation: 6,
+  },
+  batteryBannerText: {
+    color: "#fef3c7",
+    fontSize: 12,
+    fontWeight: "600",
+    textAlign: "center",
   },
 });
