@@ -581,15 +581,35 @@ export default function Index() {
       // WorkManager watchdog, interne watchdog), maar als ze falen herstart de
       // JS-laag hem hier nog een keer als backup bij elke foreground-wake.
       CmdsLocation.isServiceRunning()
-        .then((running) => {
+        .then(async (running) => {
           if (running) return;
           const cs = bridgeCallSign ?? undefined;
           void logIngest("service_state", {
             serviceRunning: false,
             source: "foreground_check_dead_android",
           });
-          // startBackgroundLocation is no-op op Android — herstart via native:
-          void startBackgroundLocation(cs);
+          // startBackgroundLocation is no-op op Android — herstart de Kotlin service
+          // rechtstreeks met de opgeslagen config uit AsyncStorage.
+          // Zonder dit werd de service nooit herstart vanuit de JS-laag: de gebruiker
+          // moest 15 min wachten op de WorkManager-watchdog of de app herstarten.
+          const [[, accessToken], [, refreshToken], [, expiresAtRaw], [, unitId], [, storedCs]] =
+            await AsyncStorage.multiGet([
+              "cmds.supabase.access_token",
+              "cmds.supabaseRefreshToken",
+              "cmds.supabaseTokenExpiresAt",
+              "cmds_active_unit_id",
+              "cmds_active_unit_call_sign",
+            ]);
+          if (!accessToken || !refreshToken || !unitId) return;
+          void CmdsLocation.startService({
+            callSign: cs ?? storedCs ?? "Eenheid",
+            unitId,
+            eventId: null,
+            organizationId: null,
+            accessToken,
+            refreshToken,
+            expiresAt: expiresAtRaw ? Number(expiresAtRaw) : 0,
+          });
         })
         .catch(() => undefined);
       return;
