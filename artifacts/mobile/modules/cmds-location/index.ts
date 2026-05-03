@@ -24,6 +24,7 @@ type NativeMod = {
   ): Promise<void>;
   getQueueSize(): Promise<number>;
   requestBatteryOptimizationExemption(): Promise<void>;
+  pushCurrentTokenToWebView(): Promise<void>;
   addListener(eventName: string): void;
   removeListeners(count: number): void;
 };
@@ -79,6 +80,9 @@ export const CmdsLocation = {
 
   requestBatteryOptimizationExemption: (): Promise<void> =>
     _mod?.requestBatteryOptimizationExemption() ?? Promise.resolve(),
+
+  pushCurrentTokenToWebView: (): Promise<void> =>
+    _mod?.pushCurrentTokenToWebView() ?? Promise.resolve(),
 
   addListener: (
     eventName: string,

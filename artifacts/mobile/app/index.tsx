@@ -545,11 +545,19 @@ export default function Index() {
   }, [showDiagnostics, refreshDiagnostics]);
 
   // Track foreground/background to throttle the linked-unit poll loop.
+  // Bij elke wake (active) ook het native token naar de WebView pushen zodat
+  // de WebView-sessie nooit met een verlopen JWT werkt na Doze-periode.
   useEffect(() => {
     const sub = AppState.addEventListener(
       "change",
       (next: AppStateStatus) => {
         setAppActive(next === "active");
+        if (next === "active" && Platform.OS === "android") {
+          // pushCurrentTokenToWebView() doet getValidToken() (refresht indien
+          // nodig) en triggert daarna de onSupabaseTokenRefreshed handler die
+          // de WebView bijwerkt via window.CMDS_NATIVE.onSupabaseTokenRefreshed.
+          CmdsLocation.pushCurrentTokenToWebView().catch(() => undefined);
+        }
       },
     );
     return () => sub.remove();
@@ -739,13 +747,25 @@ export default function Index() {
         // dit is de fix voor de refresh-token race (reproductie #2).
         const safeAt = JSON.stringify(p.accessToken ?? "");
         const safeRt = JSON.stringify(p.refreshToken ?? "");
+        const safeExp = Number(p.expiresAt ?? 0);
         inject(
           `(async function(){try{` +
-            `var at=${safeAt},rt=${safeRt};` +
-            `if(!at||!rt)return;` +
+            // 1. window.CMDS_NATIVE.onSupabaseTokenRefreshed — primaire hook
+            //    die de webapp (src/lib/cmdsNative.ts) al heeft klaarstaan.
+            //    Roept intern supabase.auth.setSession() aan en werkt de UI bij.
+            `try{` +
+            `  window.CMDS_NATIVE?.onSupabaseTokenRefreshed?.({` +
+            `    accessToken:${safeAt},` +
+            `    refreshToken:${safeRt},` +
+            `    expiresAt:${safeExp},` +
+            `    userId:null` +
+            `  });` +
+            `}catch(e){}` +
+            // 2. Belt-and-suspenders: setSession rechtstreeks voor het geval
+            //    de webapp de hook niet registreerde of anders heet.
             `var c=window.__supabase??window.supabase??null;` +
             `if(c&&c.auth&&typeof c.auth.setSession==='function'){` +
-            `  await c.auth.setSession({access_token:at,refresh_token:rt});` +
+            `  try{await c.auth.setSession({access_token:${safeAt},refresh_token:${safeRt}});}catch(e){}` +
             `}` +
             `}catch(e){}` +
             `window.dispatchEvent(new CustomEvent('onSupabaseTokenRefreshed',{detail:${JSON.stringify(payload)}}));` +
