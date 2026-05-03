@@ -324,9 +324,15 @@ export default function Index() {
   const [batteryOptGranted, setBatteryOptGranted] = useState(true);
 
   const refreshDiagnostics = useCallback(async () => {
+    // Op Android: isBackgroundLocationActive() is altijd false (Expo task niet gestart).
+    // Gebruik in plaats daarvan de native Kotlin service-status.
+    const activePromise =
+      Platform.OS === "android"
+        ? CmdsLocation.isServiceRunning()
+        : isBackgroundLocationActive();
     const [d, active, uid, cs] = await Promise.all([
       getDiagnostics(),
-      isBackgroundLocationActive(),
+      activePromise,
       AsyncStorage.getItem("cmds_active_unit_id"),
       AsyncStorage.getItem("cmds_active_unit_call_sign"),
     ]);
@@ -565,10 +571,31 @@ export default function Index() {
 
   // Auto-herstart GPS-service zodra de app naar de voorgrond komt en de
   // service niet meer actief is. Dekt het geval waarbij Doze of een OEM-skin
-  // de foreground service heeft gekilled terwijl het scherm uit was. Omdat
-  // devices elke ~30 min geopend worden, is dit de primaire recovery-path.
+  // de foreground service heeft gekilled terwijl het scherm uit was.
   useEffect(() => {
     if (!appActive || permissionState !== "granted") return;
+
+    if (Platform.OS === "android") {
+      // Op Android: check de Kotlin native service, NIET de Expo TaskManager.
+      // De native service heeft zijn eigen herstart-mechanismen (START_STICKY,
+      // WorkManager watchdog, interne watchdog), maar als ze falen herstart de
+      // JS-laag hem hier nog een keer als backup bij elke foreground-wake.
+      CmdsLocation.isServiceRunning()
+        .then((running) => {
+          if (running) return;
+          const cs = bridgeCallSign ?? undefined;
+          void logIngest("service_state", {
+            serviceRunning: false,
+            source: "foreground_check_dead_android",
+          });
+          // startBackgroundLocation is no-op op Android — herstart via native:
+          void startBackgroundLocation(cs);
+        })
+        .catch(() => undefined);
+      return;
+    }
+
+    // iOS: check de Expo TaskManager background task
     isBackgroundLocationActive()
       .then((running) => {
         if (running) return;

@@ -551,6 +551,15 @@ export async function startBackgroundLocation(
 ): Promise<void> {
   if (Platform.OS === "web") return;
 
+  // Op Android doet de native Kotlin LocationTrackingService alle achtergrond-GPS.
+  // De Expo TaskManager background task concurrent met de Kotlin service leidt tot:
+  // (1) dubbele POST-rate naar ingest-location, en (2) een token-sync race condition:
+  // als Kotlin het refresh_token roteert terwijl het scherm vergrendeld is, bereikt
+  // het onSupabaseTokenRefreshed event de JS-laag niet, waarna de Expo task een
+  // verouderd refresh_token uit AsyncStorage probeert → "refresh_token_already_used"
+  // → sessie revoked → gedwongen logout. Fix: Expo task helemaal skippen op Android.
+  if (Platform.OS === "android") return;
+
   const alreadyStarted =
     await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
 
@@ -592,7 +601,7 @@ export async function startBackgroundLocation(
 }
 
 export async function stopBackgroundLocation(): Promise<void> {
-  if (Platform.OS === "web") return;
+  if (Platform.OS === "web" || Platform.OS === "android") return;
 
   const isStarted =
     await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
@@ -604,6 +613,10 @@ export async function stopBackgroundLocation(): Promise<void> {
 
 export async function isBackgroundLocationActive(): Promise<boolean> {
   if (Platform.OS === "web") return false;
+  // Op Android: de Expo TaskManager task is nooit gestart (zie startBackgroundLocation).
+  // Geef altijd false terug — callers moeten CmdsLocation.isServiceRunning() gebruiken
+  // om de status van de native Kotlin service te controleren.
+  if (Platform.OS === "android") return false;
   return Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
 }
 
