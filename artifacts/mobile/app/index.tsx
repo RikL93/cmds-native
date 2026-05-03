@@ -324,11 +324,13 @@ export default function Index() {
   const [batteryOptGranted, setBatteryOptGranted] = useState(true);
 
   const refreshDiagnostics = useCallback(async () => {
-    // Op Android: isBackgroundLocationActive() is altijd false (Expo task niet gestart).
-    // Gebruik in plaats daarvan de native Kotlin service-status.
+    // Op Android: beschouw de service als actief als de Expo task OF de Kotlin service draait.
     const activePromise =
       Platform.OS === "android"
-        ? CmdsLocation.isServiceRunning()
+        ? Promise.all([
+            isBackgroundLocationActive(),
+            CmdsLocation.isServiceRunning(),
+          ]).then(([expoActive, kotlinActive]) => expoActive || kotlinActive)
         : isBackgroundLocationActive();
     const [d, active, uid, cs] = await Promise.all([
       getDiagnostics(),
@@ -576,22 +578,19 @@ export default function Index() {
     if (!appActive || permissionState !== "granted") return;
 
     if (Platform.OS === "android") {
-      // Op Android: check de Kotlin native service, NIET de Expo TaskManager.
-      // De native service heeft zijn eigen herstart-mechanismen (START_STICKY,
-      // WorkManager watchdog, interne watchdog), maar als ze falen herstart de
-      // JS-laag hem hier nog een keer als backup bij elke foreground-wake.
-      CmdsLocation.isServiceRunning()
-        .then(async (running) => {
-          if (running) return;
+      // Op Android: check BEIDE services. Herstart wat er niet draait.
+      // - Expo TaskManager task: primaire GPS-bron in achtergrond
+      // - Kotlin LocationTrackingService: token-management + backup GPS
+      Promise.all([
+        isBackgroundLocationActive(),
+        CmdsLocation.isServiceRunning(),
+      ])
+        .then(async ([expoRunning, kotlinRunning]) => {
           const cs = bridgeCallSign ?? undefined;
-          void logIngest("service_state", {
-            serviceRunning: false,
-            source: "foreground_check_dead_android",
-          });
-          // startBackgroundLocation is no-op op Android — herstart de Kotlin service
-          // rechtstreeks met de opgeslagen config uit AsyncStorage.
-          // Zonder dit werd de service nooit herstart vanuit de JS-laag: de gebruiker
-          // moest 15 min wachten op de WorkManager-watchdog of de app herstarten.
+          const bothRunning = expoRunning && kotlinRunning;
+          if (bothRunning) return;
+
+          // Haal opgeslagen config op (nodig voor Kotlin service herstart)
           const [[, accessToken], [, refreshToken], [, expiresAtRaw], [, unitId], [, storedCs]] =
             await AsyncStorage.multiGet([
               "cmds.supabase.access_token",
@@ -600,16 +599,33 @@ export default function Index() {
               "cmds_active_unit_id",
               "cmds_active_unit_call_sign",
             ]);
-          if (!accessToken || !refreshToken || !unitId) return;
-          void CmdsLocation.startService({
-            callSign: cs ?? storedCs ?? "Eenheid",
-            unitId,
-            eventId: null,
-            organizationId: null,
-            accessToken,
-            refreshToken,
-            expiresAt: expiresAtRaw ? Number(expiresAtRaw) : 0,
-          });
+          const callSign = cs ?? storedCs ?? "Eenheid";
+
+          if (!expoRunning && unitId) {
+            void logIngest("service_state", {
+              serviceRunning: false,
+              source: "foreground_check_dead_android_expo",
+            });
+            // Herstart de Expo background task (primaire achtergrond-GPS)
+            void startBackgroundLocation(callSign);
+          }
+
+          if (!kotlinRunning && accessToken && refreshToken && unitId) {
+            void logIngest("service_state", {
+              serviceRunning: false,
+              source: "foreground_check_dead_android_kotlin",
+            });
+            // Herstart de Kotlin service (token-management + backup GPS)
+            void CmdsLocation.startService({
+              callSign,
+              unitId,
+              eventId: null,
+              organizationId: null,
+              accessToken,
+              refreshToken,
+              expiresAt: expiresAtRaw ? Number(expiresAtRaw) : 0,
+            });
+          }
         })
         .catch(() => undefined);
       return;

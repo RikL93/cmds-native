@@ -344,12 +344,26 @@ async function recordSkip(reason: string, source: string): Promise<void> {
  * the token from AsyncStorage — the website's autoRefreshToken may have
  * updated it already — and retry once with the new token.
  */
+/**
+ * skipTokenRefresh: als true worden ALLE token-refresh pogingen overgeslagen
+ * (zowel proactief als reactief op 401). Gebruik dit op Android in de Expo
+ * background task om token-conflicts met de Kotlin SupabaseTokenManager te
+ * voorkomen: de Kotlin service beheert tokens via SharedPreferences; als de
+ * Expo task ook probeert te refreshen met een (mogelijk verouderd) refresh_token
+ * uit AsyncStorage, roteren beide gelijktijdig → "refresh_token_already_used"
+ * → Supabase revoceert de sessie → gedwongen logout.
+ *
+ * Met skipTokenRefresh=true POST de Expo task gewoon met het huidige token.
+ * Bij 401 slaat hij over (de Kotlin service zorgt voor een vers token).
+ */
 export async function postLocationIfLinked(
   location: Location.LocationObject,
   source: string,
   linkedTtlMs: number,
+  options: { skipTokenRefresh?: boolean } = {},
 ): Promise<void> {
-  console.log(`[CMDS-GPS] postLocationIfLinked called (source=${source})`);
+  const skipTokenRefresh = options.skipTokenRefresh ?? false;
+  console.log(`[CMDS-GPS] postLocationIfLinked called (source=${source} skipRefresh=${skipTokenRefresh})`);
   let accessToken = await getSupabaseAccessToken();
   if (!accessToken) {
     console.log("POST ingest-location SKIP: no token", { source });
@@ -358,20 +372,21 @@ export async function postLocationIfLinked(
   }
 
   // ── Proactieve refresh ──────────────────────────────────────────────────
-  const expiresAt = await getTokenExpiresAt();
-  const nowSec = Math.floor(Date.now() / 1000);
-  // Refresh proactief als token binnen 30 minuten verloopt. Dit zorgt ervoor
-  // dat het token wordt ververst zolang het scherm nog aan is, zodat posts
-  // na scherm-uit niet falen met "JWT has expired".
-  if (expiresAt !== null && expiresAt - nowSec < 2400) {
-    console.log(
-      `[CMDS-GPS] token verloopt over ${expiresAt - nowSec}s — proactieve refresh (drempel 2400s)`,
-    );
-    const refreshed = await refreshSupabaseTokenNative();
-    if (refreshed) {
-      accessToken = refreshed.accessToken;
-      invalidateLinkedUnitCache();
-      invalidateExpiresAtCache();
+  // Op Android (expo-bg) overgeslagen: de Kotlin SupabaseTokenManager beheert
+  // token-rotatie via SharedPreferences. Dubbele refresh → token-conflict.
+  if (!skipTokenRefresh) {
+    const expiresAt = await getTokenExpiresAt();
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (expiresAt !== null && expiresAt - nowSec < 2400) {
+      console.log(
+        `[CMDS-GPS] token verloopt over ${expiresAt - nowSec}s — proactieve refresh (drempel 2400s)`,
+      );
+      const refreshed = await refreshSupabaseTokenNative();
+      if (refreshed) {
+        accessToken = refreshed.accessToken;
+        invalidateLinkedUnitCache();
+        invalidateExpiresAtCache();
+      }
     }
   }
 
@@ -388,7 +403,7 @@ export async function postLocationIfLinked(
     const payload = buildPayload(location, source, unitId);
     let status = await postLocation(payload, accessToken, source);
 
-    if (status === 401) {
+    if (status === 401 && !skipTokenRefresh) {
       console.log("[CMDS-GPS] 401 — native token refresh proberen (bridge pad)");
       const refreshed = await refreshSupabaseTokenNative();
       if (refreshed) {
@@ -407,6 +422,8 @@ export async function postLocationIfLinked(
       if (status === 401) {
         console.log("[CMDS-GPS] AUTH FAILED — refresh exhausted (bridge pad)");
       }
+    } else if (status === 401 && skipTokenRefresh) {
+      console.log("[CMDS-GPS] 401 ontvangen maar skipTokenRefresh=true — skip (Kotlin service verversst token)");
     }
 
     // ── Queue/drain na bridge pad ────────────────────────────────────────
@@ -445,7 +462,9 @@ export async function postLocationIfLinked(
 
   // ── Reactieve 401-retry ─────────────────────────────────────────────────
   // Volgorde: 1) native refresh proberen, 2) fallback op storage re-read.
-  if (status === 401) {
+  // Op Android (skipTokenRefresh=true) overgeslagen: de Kotlin service zorgt
+  // voor een vers token, de Expo task post de volgende keer met het nieuwe token.
+  if (status === 401 && !skipTokenRefresh) {
     console.log(
       "[CMDS-GPS] 401 ontvangen — native token refresh proberen",
     );
@@ -481,6 +500,8 @@ export async function postLocationIfLinked(
     if (status === 401) {
       console.log("[CMDS-GPS] AUTH FAILED — refresh exhausted");
     }
+  } else if (status === 401 && skipTokenRefresh) {
+    console.log("[CMDS-GPS] 401 ontvangen maar skipTokenRefresh=true — skip (Kotlin service verversst token)");
   }
 
   // ── Queue/drain na whoami pad ────────────────────────────────────────────
@@ -531,6 +552,11 @@ if (Platform.OS !== "web" && !TaskManager.isTaskDefined(LOCATION_TASK_NAME)) {
         location,
         "expo-bg",
         BACKGROUND_LINKED_CHECK_TTL_MS,
+        // Op Android beheert de Kotlin SupabaseTokenManager tokens via
+        // SharedPreferences. De Expo task moet NOOIT zelf het token refreshen:
+        // twee gelijktijdige refresh-pogingen → "refresh_token_already_used"
+        // → Supabase revoceert de sessie → gedwongen logout.
+        { skipTokenRefresh: Platform.OS === "android" },
       );
     }
   });
@@ -551,14 +577,10 @@ export async function startBackgroundLocation(
 ): Promise<void> {
   if (Platform.OS === "web") return;
 
-  // Op Android doet de native Kotlin LocationTrackingService alle achtergrond-GPS.
-  // De Expo TaskManager background task concurrent met de Kotlin service leidt tot:
-  // (1) dubbele POST-rate naar ingest-location, en (2) een token-sync race condition:
-  // als Kotlin het refresh_token roteert terwijl het scherm vergrendeld is, bereikt
-  // het onSupabaseTokenRefreshed event de JS-laag niet, waarna de Expo task een
-  // verouderd refresh_token uit AsyncStorage probeert → "refresh_token_already_used"
-  // → sessie revoked → gedwongen logout. Fix: Expo task helemaal skippen op Android.
-  if (Platform.OS === "android") return;
+  // Op Android draait de Expo task parallel aan de Kotlin LocationTrackingService.
+  // De Expo task doet GPS-posting; de Kotlin service doet token-management.
+  // Token-refresh is uitgeschakeld in de Expo task (skipTokenRefresh=true in
+  // postLocationIfLinked) om het "refresh_token_already_used" conflict te voorkomen.
 
   const alreadyStarted =
     await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
@@ -601,7 +623,7 @@ export async function startBackgroundLocation(
 }
 
 export async function stopBackgroundLocation(): Promise<void> {
-  if (Platform.OS === "web" || Platform.OS === "android") return;
+  if (Platform.OS === "web") return;
 
   const isStarted =
     await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
@@ -613,10 +635,6 @@ export async function stopBackgroundLocation(): Promise<void> {
 
 export async function isBackgroundLocationActive(): Promise<boolean> {
   if (Platform.OS === "web") return false;
-  // Op Android: de Expo TaskManager task is nooit gestart (zie startBackgroundLocation).
-  // Geef altijd false terug — callers moeten CmdsLocation.isServiceRunning() gebruiken
-  // om de status van de native Kotlin service te controleren.
-  if (Platform.OS === "android") return false;
   return Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
 }
 
