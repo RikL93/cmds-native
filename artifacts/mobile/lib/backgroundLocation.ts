@@ -36,6 +36,13 @@ export const DIAGNOSTICS_STORAGE_KEY = "cmds.diagnostics";
 const BACKGROUND_LINKED_CHECK_TTL_MS = 30_000;
 const FOREGROUND_LINKED_CHECK_TTL_MS = 60_000; // cache whoami 60s — saves ~6 req/min/device
 
+// Sleutel voor cross-context post-throttle (AsyncStorage → werkt ook tussen
+// afzonderlijke Expo background task instances die Doze tegelijk loslaat).
+const GLOBAL_LAST_POST_STARTED_KEY = "cmds_gps_last_post_started";
+// Maximaal 1 GPS-post per 8 seconden, ongeacht bron. Voorkomt de burst van
+// 4-5 gelijktijdige expo-bg posts die Android vrijlaat na een Doze-periode.
+const GLOBAL_POST_THROTTLE_MS = 8_000;
+
 type BackgroundTaskBody = {
   data?: { locations?: Location.LocationObject[] };
   error?: TaskManager.TaskManagerError | null;
@@ -370,6 +377,25 @@ export async function postLocationIfLinked(
     await recordSkip("geen token — log in op de website", source);
     return;
   }
+
+  // ── Globale cross-context post-throttle ─────────────────────────────────
+  // Doze mode stelt Expo background task-uitvoeringen op en laat ze tegelijk
+  // los bij de eerste maintenance window (scherm aan / netwerk beschikbaar).
+  // Zonder throttle resulteert dit in 4-5 gelijktijdige GPS-posts.
+  // AsyncStorage werkt cross-context (elke background task instance leest
+  // dezelfde waarde) en beperkt zo de burst tot max 1 post per 8 seconden.
+  const lastStartedRaw = await AsyncStorage.getItem(GLOBAL_LAST_POST_STARTED_KEY);
+  if (lastStartedRaw) {
+    const age = Date.now() - Number(lastStartedRaw);
+    if (age >= 0 && age < GLOBAL_POST_THROTTLE_MS) {
+      console.log(
+        `[CMDS-GPS] global throttle: ${Math.round(age / 1000)}s since last post — skip (source=${source})`,
+      );
+      return;
+    }
+  }
+  // Schrijf de timestamp VOOR de POST zodat concurrente calls deze zien.
+  await AsyncStorage.setItem(GLOBAL_LAST_POST_STARTED_KEY, String(Date.now()));
 
   // ── Proactieve refresh ──────────────────────────────────────────────────
   // Op Android (expo-bg) overgeslagen: de Kotlin SupabaseTokenManager beheert
