@@ -21,6 +21,7 @@ import {
 import { logIngest } from "./ingestLog";
 import { emitBridgeEvent } from "./bridgeEvents";
 import { drainQueue, enqueueLocation } from "./locationQueue";
+import { CmdsLocation } from "../modules/cmds-location";
 
 // Re-export updateAccessToken so app/index.tsx can keep importing it from here.
 export { updateAccessToken } from "./supabaseRefresh";
@@ -42,6 +43,12 @@ const GLOBAL_LAST_POST_STARTED_KEY = "cmds_gps_last_post_started";
 // Maximaal 1 GPS-post per 8 seconden, ongeacht bron. Voorkomt de burst van
 // 4-5 gelijktijdige expo-bg posts die Android vrijlaat na een Doze-periode.
 const GLOBAL_POST_THROTTLE_MS = 8_000;
+
+// In-memory guard: verhindert gelijktijdige post-pogingen BINNEN dezelfde
+// JS-context (bijv. foreground watcher + background task die tegelijk starten).
+// Aparte background-task instanties starten elk met _postInFlight = false;
+// voor cross-context throttling gebruikt postLocationIfLinked AsyncStorage.
+let _postInFlight = false;
 
 type BackgroundTaskBody = {
   data?: { locations?: Location.LocationObject[] };
@@ -369,9 +376,51 @@ export async function postLocationIfLinked(
   linkedTtlMs: number,
   options: { skipTokenRefresh?: boolean } = {},
 ): Promise<void> {
+  // ── In-memory guard (binnen dezelfde JS-context) ─────────────────────────
+  // Verhindert dat de foreground watcher en de background task gelijktijdig
+  // een POST starten in dezelfde JS-runtime. Aparte background-task instances
+  // starten elk met _postInFlight = false; die worden door de AsyncStorage-
+  // throttle hieronder beperkt.
+  if (_postInFlight) {
+    console.log(`[CMDS-GPS] in-memory guard: al een post in-flight — skip (source=${source})`);
+    return;
+  }
+  _postInFlight = true;
+  try {
+    await _postLocationIfLinkedInner(location, source, linkedTtlMs, options);
+  } finally {
+    _postInFlight = false;
+  }
+}
+
+async function _postLocationIfLinkedInner(
+  location: Location.LocationObject,
+  source: string,
+  linkedTtlMs: number,
+  options: { skipTokenRefresh?: boolean } = {},
+): Promise<void> {
   const skipTokenRefresh = options.skipTokenRefresh ?? false;
   console.log(`[CMDS-GPS] postLocationIfLinked called (source=${source} skipRefresh=${skipTokenRefresh})`);
   let accessToken = await getSupabaseAccessToken();
+
+  // ── Native token fallback (Android met skipTokenRefresh=true) ────────────
+  // De Kotlin SupabaseTokenManager slaat tokens op in SharedPreferences.
+  // Wanneer het scherm uit is, verwerkt de JS-laag de onSupabaseTokenRefreshed
+  // events niet → AsyncStorage token wordt stale/null terwijl de Kotlin service
+  // een geldig token heeft. In dat geval lezen we het token direct uit de
+  // native SharedPreferences via CmdsLocation.getAccessToken().
+  if (!accessToken && skipTokenRefresh && Platform.OS === "android") {
+    console.log("[CMDS-GPS] AsyncStorage token null — probeer native token fallback");
+    const nativeToken = await CmdsLocation.getAccessToken().catch(() => null);
+    if (nativeToken) {
+      console.log(`[CMDS-GPS] native token fallback gelukt (len=${nativeToken.length})`);
+      accessToken = nativeToken;
+      // Sync terug naar AsyncStorage zodat toekomstige calls geen fallback nodig hebben
+      _updateAccessToken(nativeToken);
+      await AsyncStorage.setItem(ACCESS_TOKEN_KEY, nativeToken);
+    }
+  }
+
   if (!accessToken) {
     console.log("POST ingest-location SKIP: no token", { source });
     await recordSkip("geen token — log in op de website", source);
@@ -381,7 +430,6 @@ export async function postLocationIfLinked(
   // ── Globale cross-context post-throttle ─────────────────────────────────
   // Doze mode stelt Expo background task-uitvoeringen op en laat ze tegelijk
   // los bij de eerste maintenance window (scherm aan / netwerk beschikbaar).
-  // Zonder throttle resulteert dit in 4-5 gelijktijdige GPS-posts.
   // AsyncStorage werkt cross-context (elke background task instance leest
   // dezelfde waarde) en beperkt zo de burst tot max 1 post per 8 seconden.
   const lastStartedRaw = await AsyncStorage.getItem(GLOBAL_LAST_POST_STARTED_KEY);

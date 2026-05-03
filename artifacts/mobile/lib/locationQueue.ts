@@ -36,6 +36,12 @@ export type PostFn = (
 
 let _draining = false;
 
+// Cross-context drain-lock: voorkomt dat meerdere achtergrond-task instances
+// (elk met hun eigen _draining = false) tegelijk de queue leegdraineren en
+// duplicaten sturen. TTL van 30s voorkomt een permanente lock bij crash.
+const DRAIN_LOCK_KEY = "cmds_gps_drain_lock";
+const DRAIN_LOCK_TTL_MS = 30_000;
+
 // ---------------------------------------------------------------------------
 // Interne helpers
 // ---------------------------------------------------------------------------
@@ -111,6 +117,21 @@ export async function drainQueue(
   freshToken: string,
 ): Promise<void> {
   if (_draining) return;
+
+  // Cross-context lock: lees huidige lock-timestamp uit AsyncStorage.
+  // Als een andere background-task instance al aan het draineren is (lock < 30s
+  // oud), skip dan. TTL van 30s voorkomt permanente deadlock bij crash.
+  try {
+    const lockRaw = await AsyncStorage.getItem(DRAIN_LOCK_KEY);
+    if (lockRaw) {
+      const age = Date.now() - Number(lockRaw);
+      if (age >= 0 && age < DRAIN_LOCK_TTL_MS) return;
+    }
+    await AsyncStorage.setItem(DRAIN_LOCK_KEY, String(Date.now()));
+  } catch {
+    // AsyncStorage fout → toch doorgaan (best-effort)
+  }
+
   _draining = true;
   try {
     const items = await loadQueue();
@@ -149,5 +170,7 @@ export async function drainQueue(
     await saveQueue(remaining);
   } finally {
     _draining = false;
+    // Geef de cross-context lock vrij zodat de volgende drain kan starten.
+    AsyncStorage.removeItem(DRAIN_LOCK_KEY).catch(() => undefined);
   }
 }

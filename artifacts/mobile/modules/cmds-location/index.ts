@@ -23,6 +23,7 @@ type NativeMod = {
     expiresAt: number
   ): Promise<void>;
   getQueueSize(): Promise<number>;
+  getAccessToken(): Promise<string | null>;
   requestBatteryOptimizationExemption(): Promise<void>;
   pushCurrentTokenToWebView(): Promise<void>;
   addListener(eventName: string): void;
@@ -77,6 +78,9 @@ export const CmdsLocation = {
 
   getQueueSize: (): Promise<number> =>
     _mod?.getQueueSize() ?? Promise.resolve(0),
+
+  getAccessToken: (): Promise<string | null> =>
+    _mod?.getAccessToken() ?? Promise.resolve(null),
 
   requestBatteryOptimizationExemption: (): Promise<void> =>
     _mod?.requestBatteryOptimizationExemption() ?? Promise.resolve(),
