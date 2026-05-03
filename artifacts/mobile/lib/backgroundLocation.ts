@@ -430,9 +430,25 @@ export async function postLocationIfLinked(
     if (status === null) {
       // Netwerkverlies — bewaar voor later
       await enqueueLocation(payload, accessToken, source);
-    } else if (status >= 200 && status < 300 && source !== "queue-retry") {
-      // POST gelukt → spoel pending queue door (non-blocking)
-      void drainQueue((p, t, s) => postLocation(p, t, s), accessToken);
+    } else if (status >= 200 && status < 300) {
+      // POST gelukt → update diagnostics zodat "Eenheid gekoppeld" en
+      // "Eenheid laatst gecontroleerd" actueel blijven. Zonder dit worden
+      // beide velden nooit bijgewerkt op de bridge-pad (whoami wordt
+      // overgeslagen), waardoor de diagnostics bevroren blijven op de
+      // laatste whoami-check (mogelijk uren of dagen geleden).
+      const storedCallSign = await AsyncStorage.getItem(
+        "cmds_active_unit_call_sign",
+      );
+      await patchDiagnostics({
+        lastLinkedCheckAt: new Date().toISOString(),
+        lastLinkedStatus: "linked",
+        lastLinkedCallSign: storedCallSign,
+        lastLinkedError: null,
+      });
+      if (source !== "queue-retry") {
+        // POST gelukt → spoel pending queue door (non-blocking)
+        void drainQueue((p, t, s) => postLocation(p, t, s), accessToken);
+      }
     }
     return;
   }
