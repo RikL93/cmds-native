@@ -800,8 +800,11 @@ export async function stopBackgroundLocation(): Promise<void> {
  * manufacturer, model, sdkInt) en zet hem om in de partial detail die we
  * meegeven aan logIngest("service_state", ...). Op iOS / web geeft de
  * native module een lege snapshot en krijgen we een lege spread terug.
+ *
+ * Wordt ook hergebruikt in app/index.tsx voor de foreground_check_dead_*
+ * service_state logs zodat élk service_state event diagnostiek bevat.
  */
-async function fetchDiagnosticsForLog(): Promise<{
+export async function fetchDiagnosticsForLog(): Promise<{
   dozeMode?: boolean;
   batteryOptIgnored?: boolean;
   standbyBucket?: number;

@@ -36,6 +36,7 @@ import {
   diagnosticsPatchFromLinkedStatus,
   getDiagnostics,
   getSupabaseAccessToken,
+  fetchDiagnosticsForLog,
   isBackgroundLocationActive,
   postForegroundLocation,
   sendTestPing,
@@ -624,6 +625,7 @@ export default function Index() {
             void logIngest("service_state", {
               serviceRunning: false,
               source: "foreground_check_dead_android_expo",
+              ...(await fetchDiagnosticsForLog()),
             });
             // Herstart de Expo background task (primaire achtergrond-GPS)
             void startBackgroundLocation(callSign);
@@ -633,6 +635,7 @@ export default function Index() {
             void logIngest("service_state", {
               serviceRunning: false,
               source: "foreground_check_dead_android_kotlin",
+              ...(await fetchDiagnosticsForLog()),
             });
             // Herstart de Kotlin service (token-management + backup GPS)
             void CmdsLocation.startService({
@@ -652,12 +655,13 @@ export default function Index() {
 
     // iOS: check de Expo TaskManager background task
     isBackgroundLocationActive()
-      .then((running) => {
+      .then(async (running) => {
         if (running) return;
         const cs = bridgeCallSign ?? undefined;
         void logIngest("service_state", {
           serviceRunning: false,
           source: "foreground_check_dead",
+          ...(await fetchDiagnosticsForLog()),
         });
         void startBackgroundLocation(cs);
       })
@@ -1310,17 +1314,29 @@ export default function Index() {
   }, []);
 
   // OEM-modal acties
+  // BELANGRIJK: alleen het EXPLICIETE "Ik heb het toegevoegd" en "Sla over"
+  // markeren de OEM-instructies als done. "Open instellingen" alléén opent
+  // het OEM-scherm maar laat de modal open zodat de gebruiker daarna nog
+  // de bevestigingsknop ziet — anders zou de prompt nooit terugkomen
+  // ondanks dat hij de app niet daadwerkelijk geWhitelist heeft.
   const handleOpenOemSettings = useCallback(async () => {
     try {
       await CmdsLocation.openOemBatterySettings();
     } catch {
       // ignore — fallback in native side opent generieke app-info
     }
+    // Modal blijft open — gebruiker moet expliciet bevestigen of overslaan.
+  }, []);
+
+  const handleConfirmOemDone = useCallback(async () => {
     await markOemInstructionsDone();
     setShowOemModal(false);
   }, []);
 
   const handleSkipOemModal = useCallback(async () => {
+    // Expliciete "Sla over" — gebruiker maakt bewust de keuze om
+    // niet door te zetten. Markeer als done zodat we niet doorblijven
+    // pushen op een gebruiker die het echt niet wil.
     await markOemInstructionsDone();
     setShowOemModal(false);
   }, []);
@@ -1556,6 +1572,13 @@ export default function Index() {
               <Text style={styles.gatePrimaryText}>
                 Open {oemInfo?.displayName ?? "OEM"}-instellingen
               </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.gateConfirmButton}
+              onPress={handleConfirmOemDone}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gateConfirmText}>Ik heb het toegevoegd</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.gateSecondaryButton}
@@ -2549,5 +2572,16 @@ const styles = StyleSheet.create({
     color: "#cbd5e1",
     fontSize: 15,
     fontWeight: "500",
+  },
+  gateConfirmButton: {
+    backgroundColor: "#16a34a",
+    paddingVertical: 14,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  gateConfirmText: {
+    color: "#ffffff",
+    fontSize: 15,
+    fontWeight: "700",
   },
 });
