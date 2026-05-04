@@ -24,7 +24,6 @@ import {
   hasSeenOemInstructions,
   isBatteryOptIgnoredNative,
   isIgnoringBatteryOptimizationsGranted,
-  markBatteryOptGranted,
   markOemInstructionsDone,
   openAppDetailsSettings,
   requestIgnoreBatteryOptimizations,
@@ -742,13 +741,16 @@ export default function Index() {
     startBackgroundLocation().catch(() => undefined);
   }, [permissionState]);
 
-  // Check battery optimisation state on mount and whenever permissions change.
+  // Check battery optimisation state on mount, bij elke permission-change
+  // EN bij elke voorgrond-overgang. Door dit aan appActive te koppelen
+  // gaat de banner-flag nooit uit sync met de werkelijke OS-state, zelfs
+  // als de gebruiker buiten de hard-gate om naar Instellingen zou gaan.
   useEffect(() => {
     if (Platform.OS !== "android") return;
     isIgnoringBatteryOptimizationsGranted()
       .then((granted) => setBatteryOptGranted(granted))
       .catch(() => undefined);
-  }, [permissionState]);
+  }, [permissionState, appActive]);
 
   // ── HARD GATE: native roundtrip-check ───────────────────────────────────
   // Roept Android PowerManager rechtstreeks aan om te zien of de battery-
@@ -1289,11 +1291,9 @@ export default function Index() {
 
   const handleRequestBatteryOptimization = useCallback(async () => {
     await requestIgnoreBatteryOptimizations();
-    await markBatteryOptGranted();
-    setBatteryOptGranted(true);
-    // Recheck via PowerManager bij terugkeer uit Instellingen — gebeurt ook
-    // automatisch via de appActive useEffect, maar trigger hier expliciet
-    // voor het geval de gebruiker niet via app-state terugkomt.
+    // GEEN optimistische markBatteryOptGranted() meer — we wachten op de
+    // native PowerManager-roundtrip via recheckBatteryGate(), zodat de
+    // AsyncStorage-vlag NOOIT uit sync raakt met de werkelijke OS-state.
     setTimeout(() => void recheckBatteryGate(), 500);
   }, [recheckBatteryGate]);
 
@@ -1301,10 +1301,9 @@ export default function Index() {
   // "Sluit app" doorgaan — er is geen sluit-knop op de modal zelf.
   const handleOpenBatterySettings = useCallback(async () => {
     await requestIgnoreBatteryOptimizations();
-    await markBatteryOptGranted();
-    setBatteryOptGranted(true);
-    // Modal blijft open tot recheckBatteryGate() bevestigt dat de
-    // vrijstelling actief is — gebeurt vanzelf bij appActive change.
+    // GEEN optimistische flag — recheckBatteryGate() bij appActive change
+    // controleert via PowerManager of de vrijstelling écht actief is en
+    // zet dan pas batteryOptGranted via een nieuwe ronde isIgnoring*().
   }, []);
 
   const handleExitApp = useCallback(() => {
@@ -1455,23 +1454,8 @@ export default function Index() {
         </View>
       )}
 
-      {/* ── Battery opt-out waarschuwingsbanner ────────────────────── */}
-      {Platform.OS === "android" &&
-        bridgeUnitId !== null &&
-        !batteryOptGranted && (
-          <TouchableOpacity
-            style={[
-              styles.batteryBanner,
-              { top: insets.top + 4 },
-            ]}
-            onPress={handleRequestBatteryOptimization}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.batteryBannerText}>
-              ⚠️ GPS stopt met scherm uit — tik om batterijoptimalisatie uit te schakelen
-            </Text>
-          </TouchableOpacity>
-        )}
+      {/* De legacy waarschuwingsbanner is verwijderd: de hard-gate Modal
+          hieronder is nu de enige source-of-truth voor de battery-opt UX. */}
 
       {/* ── HARD GATE: blokkerende batterijoptimalisatie modal ─────── */}
       {/* Geen sluit-knop, geen "Later". Alleen "Open instellingen" of */}
