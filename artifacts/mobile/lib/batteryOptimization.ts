@@ -3,20 +3,55 @@ import Constants from "expo-constants";
 import * as IntentLauncher from "expo-intent-launcher";
 import { Platform } from "react-native";
 
+import { CmdsLocation } from "../modules/cmds-location";
+
 // Wordt op "true" gezet zodra de gebruiker de batterijoptimalisatie-flow
 // heeft doorlopen (tik op "Instellen"). We bewaren dit in AsyncStorage zodat
 // we op elke unit-koppeling kunnen re-checken en een banner kunnen tonen.
 const BATTERY_OPT_GRANTED_KEY = "cmds.batteryOptGranted";
 
+// Markeer dat de gebruiker de OEM-instructies heeft gezien. Voorkomt dat
+// we de OEM-modal elke keer opnieuw tonen na de hard-gate.
+const OEM_INSTRUCTIONS_DONE_KEY = "cmds.oemInstructionsDone";
+
 /**
  * Geeft true als de gebruiker eerder de batterijoptimalisatie-flow
  * heeft doorlopen (tik op "Instellen" gevolgd door systeem-dialog).
  * Op iOS altijd true (niet van toepassing).
+ *
+ * VERSCHIL met isBatteryOptIgnoredNative(): deze leest de AsyncStorage flag
+ * (= "user heeft op de knop getikt"), de native check leest de echte
+ * Android PowerManager status. Voor de hard gate gebruiken we de native
+ * roundtrip-check; deze flag is alleen voor de oude banner-UX.
  */
 export async function isIgnoringBatteryOptimizationsGranted(): Promise<boolean> {
   if (Platform.OS !== "android") return true;
   const val = await AsyncStorage.getItem(BATTERY_OPT_GRANTED_KEY);
   return val === "1";
+}
+
+/**
+ * Echte roundtrip-check via Android PowerManager.isIgnoringBatteryOptimizations.
+ * Dit is de bron-van-waarheid voor de hard-gate modal: alleen wanneer dit true
+ * teruggeeft mag de modal verdwijnen.
+ */
+export async function isBatteryOptIgnoredNative(): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+  try {
+    return await CmdsLocation.isBatteryOptimizationIgnored();
+  } catch {
+    return false;
+  }
+}
+
+export async function hasSeenOemInstructions(): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+  const val = await AsyncStorage.getItem(OEM_INSTRUCTIONS_DONE_KEY);
+  return val === "1";
+}
+
+export async function markOemInstructionsDone(): Promise<void> {
+  await AsyncStorage.setItem(OEM_INSTRUCTIONS_DONE_KEY, "1");
 }
 
 /**

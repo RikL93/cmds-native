@@ -6,6 +6,7 @@ import {
   Alert,
   AppState,
   type AppStateStatus,
+  BackHandler,
   Linking,
   Modal,
   PermissionsAndroid,
@@ -20,8 +21,11 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
+  hasSeenOemInstructions,
+  isBatteryOptIgnoredNative,
   isIgnoringBatteryOptimizationsGranted,
   markBatteryOptGranted,
+  markOemInstructionsDone,
   openAppDetailsSettings,
   requestIgnoreBatteryOptimizations,
 } from "@/lib/batteryOptimization";
@@ -322,6 +326,21 @@ export default function Index() {
   // Battery optimalisatie: bijhouden of de gebruiker de flow heeft doorlopen.
   // Wordt gebruikt voor de waarschuwingsbanner als unit gekoppeld is.
   const [batteryOptGranted, setBatteryOptGranted] = useState(true);
+
+  // Hard-gate: Android-only blokkerende modal die de app onbruikbaar maakt
+  // tot de gebruiker batterijoptimalisatie écht heeft uitgezet (gemeten via
+  // PowerManager.isIgnoringBatteryOptimizations). Geen "Later" knop.
+  const [showBatteryGate, setShowBatteryGate] = useState(false);
+
+  // OEM-vervolgstap: na de hard-gate tonen we een tweede modal met OEM-
+  // specifieke instructies (Samsung Sleeping apps, Xiaomi MIUI Autostart,
+  // Huawei Protected apps, etc.) — pas dan is de app écht "Doze-proof".
+  const [showOemModal, setShowOemModal] = useState(false);
+  const [oemInfo, setOemInfo] = useState<{
+    displayName: string;
+    instructions: string;
+    isRecognized: boolean;
+  } | null>(null);
 
   const refreshDiagnostics = useCallback(async () => {
     // Op Android: beschouw de service als actief als de Expo task OF de Kotlin service draait.
@@ -727,6 +746,77 @@ export default function Index() {
       .catch(() => undefined);
   }, [permissionState]);
 
+  // ── HARD GATE: native roundtrip-check ───────────────────────────────────
+  // Roept Android PowerManager rechtstreeks aan om te zien of de battery-
+  // opt vrijstelling *echt* is verleend (niet alleen "user heeft op de
+  // knop getikt"). Wordt opnieuw uitgevoerd bij elke voorgrond-overgang
+  // zodat we de modal sluiten zodra de gebruiker terugkomt uit Instellingen
+  // mét de juiste switch aan, en weer openen als hij hem zou uitschakelen.
+  //
+  // FLICKER-GUARD: een ref houdt bij of er al een recheck loopt. Anders kan
+  // appActive snel toggle (bv. systeem-dialog) twee parallelle rechecks
+  // triggeren met conflicterende state-updates → modal flikkert open/dicht.
+  const recheckInFlightRef = useRef(false);
+
+  const recheckBatteryGate = useCallback(async () => {
+    if (Platform.OS !== "android") return;
+    if (recheckInFlightRef.current) return; // skip — vorige recheck nog bezig
+    recheckInFlightRef.current = true;
+    try {
+      const ignored = await isBatteryOptIgnoredNative();
+      const shouldShowGate = !ignored && permissionState === "granted";
+      // Alleen tonen wanneer permissions granted zijn én de battery-opt
+      // vrijstelling ontbreekt; anders (initial state) niet flashen.
+      setShowBatteryGate(shouldShowGate);
+      // GUARD: open de OEM-modal alléén als de hard-gate verborgen is.
+      // Anders kun je twee modals tegelijk hebben (gate boven, OEM eronder)
+      // — verwarrend voor de gebruiker en de hard-gate verliest zijn lock.
+      if (ignored && !shouldShowGate) {
+        const seen = await hasSeenOemInstructions();
+        if (!seen) {
+          const info = await CmdsLocation.getOemInfo();
+          if (info.isRecognized) {
+            setOemInfo({
+              displayName: info.displayName,
+              instructions: info.instructions,
+              isRecognized: info.isRecognized,
+            });
+            setShowOemModal(true);
+          } else {
+            // Onbekende OEM → niets doen, geen valse instructies tonen.
+            await markOemInstructionsDone();
+          }
+        }
+      }
+    } catch {
+      // Native module faalt? Niet falen — laat de oude banner-UX als fallback.
+    } finally {
+      recheckInFlightRef.current = false;
+    }
+  }, [permissionState]);
+
+  useEffect(() => {
+    void recheckBatteryGate();
+  }, [recheckBatteryGate, appActive]);
+
+  // BackHandler: wanneer de hard-gate open is mag de back-knop NIET de modal
+  // sluiten. We onderscheppen hem en doen niets — de gebruiker moet via
+  // "Open instellingen" óf "Sluit app" door.
+  //
+  // NB: we koppelen de listener aan zowel showBatteryGate als showOemModal
+  // zodat een snelle close+reopen race nooit een venster opent waarin back
+  // de modal alsnog kan sluiten.
+  useEffect(() => {
+    if (Platform.OS !== "android") return;
+    if (!showBatteryGate && !showOemModal) return;
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      // Hard-gate: alle back-events onderscheppen.
+      // OEM-modal: idem, gebruiker moet via "Sla over" / "Open …" door.
+      return true;
+    });
+    return () => sub.remove();
+  }, [showBatteryGate, showOemModal]);
+
   // ── Bridge events: native → WebView ─────────────────────────────────────
   // Subscribet op bridge-events (onLocationPosted, onLocationPostError,
   // onSupabaseTokenRefreshed, onAuthExpired) en injecteert ze als
@@ -845,50 +935,10 @@ export default function Index() {
     return () => subs.forEach((sub) => sub?.remove());
   }, []);
 
-  // After permissions are granted, ask the user to disable battery optimisation
-  // so OEM battery killers (Xiaomi/Samsung/Huawei/OnePlus) don't kill the
-  // foreground location service with screen off.
-  // Key change: "Later" no longer permanently marks as asked — the user will
-  // be re-prompted on next app start. Only "Instellen" marks it as completed.
-  useEffect(() => {
-    if (permissionState !== "granted" || Platform.OS !== "android") return;
-    let cancelled = false;
-    (async () => {
-      const alreadyGranted = await isIgnoringBatteryOptimizationsGranted();
-      if (alreadyGranted || cancelled) return;
-      Alert.alert(
-        "Houd CMDS draaien",
-        "GPS met scherm uit werkt alleen als CMDS uitgesloten is van batterijoptimalisatie.\n\n" +
-          "Tik 'Instellen' en vervolgens 'Toestaan' (of ga naar Batterij → Geen beperkingen) " +
-          "zodat GPS ook met vergrendeld scherm blijft werken.",
-        [
-          {
-            text: "Later",
-            style: "cancel",
-            // Bewust geen flag zetten — bij volgende start opnieuw vragen.
-          },
-          {
-            text: "Instellen",
-            onPress: async () => {
-              // Alleen als er daadwerkelijk een scherm geopend is, markeren we
-              // de flow als voltooid. Als alle intents mislukken (bijv. bij een
-              // onbekende OEM) krijgt de gebruiker bij de volgende start opnieuw
-              // de prompt — zodat we nooit stil mislukken.
-              const opened = await requestIgnoreBatteryOptimizations();
-              if (opened) {
-                await markBatteryOptGranted();
-                setBatteryOptGranted(true);
-              }
-            },
-          },
-        ],
-        { cancelable: false },
-      );
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [permissionState]);
+  // De vroegere Alert.alert("Houd CMDS draaien", ...) is bewust verwijderd:
+  // de hard-gate Modal hieronder vervangt hem volledig en kent geen "Later"
+  // optie meer. recheckBatteryGate() (zie boven) opent de modal automatisch
+  // wanneer permissions granted zijn en de battery-opt vrijstelling ontbreekt.
 
   // Foreground GPS watcher: continuously push fresh coordinates into the
   // WebView and throttle-POST to /ingest-location every ~10s.
@@ -1237,6 +1287,42 @@ export default function Index() {
     await requestIgnoreBatteryOptimizations();
     await markBatteryOptGranted();
     setBatteryOptGranted(true);
+    // Recheck via PowerManager bij terugkeer uit Instellingen — gebeurt ook
+    // automatisch via de appActive useEffect, maar trigger hier expliciet
+    // voor het geval de gebruiker niet via app-state terugkomt.
+    setTimeout(() => void recheckBatteryGate(), 500);
+  }, [recheckBatteryGate]);
+
+  // Hard-gate handlers: de gebruiker kan ALLEEN via "Open instellingen" of
+  // "Sluit app" doorgaan — er is geen sluit-knop op de modal zelf.
+  const handleOpenBatterySettings = useCallback(async () => {
+    await requestIgnoreBatteryOptimizations();
+    await markBatteryOptGranted();
+    setBatteryOptGranted(true);
+    // Modal blijft open tot recheckBatteryGate() bevestigt dat de
+    // vrijstelling actief is — gebeurt vanzelf bij appActive change.
+  }, []);
+
+  const handleExitApp = useCallback(() => {
+    if (Platform.OS === "android") {
+      BackHandler.exitApp();
+    }
+  }, []);
+
+  // OEM-modal acties
+  const handleOpenOemSettings = useCallback(async () => {
+    try {
+      await CmdsLocation.openOemBatterySettings();
+    } catch {
+      // ignore — fallback in native side opent generieke app-info
+    }
+    await markOemInstructionsDone();
+    setShowOemModal(false);
+  }, []);
+
+  const handleSkipOemModal = useCallback(async () => {
+    await markOemInstructionsDone();
+    setShowOemModal(false);
   }, []);
 
   const handleOpenAppSettings = useCallback(async () => {
@@ -1370,6 +1456,117 @@ export default function Index() {
             </Text>
           </TouchableOpacity>
         )}
+
+      {/* ── HARD GATE: blokkerende batterijoptimalisatie modal ─────── */}
+      {/* Geen sluit-knop, geen "Later". Alleen "Open instellingen" of */}
+      {/* "Sluit app". onRequestClose blokkeert ook de back-knop.       */}
+      <Modal
+        visible={showBatteryGate}
+        animationType="fade"
+        transparent={false}
+        onRequestClose={() => {
+          /* opzettelijk niets — back-knop mag de gate niet sluiten */
+        }}
+      >
+        <View
+          style={[
+            styles.gateContainer,
+            { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 },
+          ]}
+        >
+          <View style={styles.gateContent}>
+            <Text style={styles.gateIcon}>🚨</Text>
+            <Text style={styles.gateTitle}>
+              Batterijoptimalisatie blokkeert CMDS
+            </Text>
+            <Text style={styles.gateBody}>
+              CMDS moet uitgesloten zijn van batterijoptimalisatie. Anders stopt
+              Android de GPS-tracking zodra je scherm uit gaat — de meldkamer
+              ziet jouw eenheid dan vastzitten op één plek.
+            </Text>
+            <Text style={styles.gateBody}>
+              Tik op{" "}
+              <Text style={styles.gateBold}>Open instellingen</Text> en kies bij
+              de vraag <Text style={styles.gateBold}>Toestaan</Text>. CMDS
+              controleert daarna automatisch of het gelukt is.
+            </Text>
+            <Text style={styles.gateBodySmall}>
+              Lukt het niet? Sluit de app en probeer het opnieuw — je kunt CMDS
+              pas gebruiken nadat de vrijstelling actief is.
+            </Text>
+          </View>
+          <View style={styles.gateButtons}>
+            <TouchableOpacity
+              style={styles.gatePrimaryButton}
+              onPress={handleOpenBatterySettings}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gatePrimaryText}>Open instellingen</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.gateSecondaryButton}
+              onPress={handleExitApp}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gateSecondaryText}>Sluit app</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── OEM-vervolgstap modal (Samsung/Xiaomi/Huawei/etc) ──────── */}
+      <Modal
+        visible={showOemModal}
+        animationType="slide"
+        transparent={false}
+        onRequestClose={handleSkipOemModal}
+      >
+        <View
+          style={[
+            styles.gateContainer,
+            { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 },
+          ]}
+        >
+          <View style={styles.gateContent}>
+            <Text style={styles.gateIcon}>⚙️</Text>
+            <Text style={styles.gateTitle}>
+              {oemInfo?.displayName ?? "OEM"} extra stap
+            </Text>
+            <Text style={styles.gateBody}>
+              Op {oemInfo?.displayName ?? "dit toestel"} is batterijoptimalisatie
+              uitschakelen NIET genoeg — er is een extra "killer-laag" die ook
+              uit moet. Anders blijft de GPS-service na ~10 minuten Doze alsnog
+              vastzitten.
+            </Text>
+            <Text style={styles.gateBodyInstructions}>
+              {oemInfo?.instructions ?? ""}
+            </Text>
+            <Text style={styles.gateBodySmall}>
+              Tik op de knop hieronder — we openen automatisch het juiste scherm
+              op jouw {oemInfo?.displayName ?? "toestel"}. Lukt dat niet, doe het
+              dan handmatig met bovenstaande instructies.
+            </Text>
+          </View>
+          <View style={styles.gateButtons}>
+            <TouchableOpacity
+              style={styles.gatePrimaryButton}
+              onPress={handleOpenOemSettings}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gatePrimaryText}>
+                Open {oemInfo?.displayName ?? "OEM"}-instellingen
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.gateSecondaryButton}
+              onPress={handleSkipOemModal}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gateSecondaryText}>Sla over</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Ingest diagnose knop */}
       <TouchableOpacity
@@ -2272,5 +2469,85 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "600",
     textAlign: "center",
+  },
+  gateContainer: {
+    flex: 1,
+    backgroundColor: "#0b1d3a",
+    paddingHorizontal: 24,
+    justifyContent: "space-between",
+  },
+  gateContent: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  gateIcon: {
+    fontSize: 64,
+    marginBottom: 16,
+  },
+  gateTitle: {
+    color: "#f8fafc",
+    fontSize: 22,
+    fontWeight: "700",
+    textAlign: "center",
+    marginBottom: 16,
+  },
+  gateBody: {
+    color: "#cbd5e1",
+    fontSize: 15,
+    lineHeight: 22,
+    textAlign: "center",
+    marginBottom: 14,
+  },
+  gateBodyInstructions: {
+    color: "#fef3c7",
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: "left",
+    marginBottom: 14,
+    paddingHorizontal: 8,
+    paddingVertical: 12,
+    backgroundColor: "#1e293b",
+    borderRadius: 8,
+    borderLeftColor: "#f59e0b",
+    borderLeftWidth: 3,
+  },
+  gateBodySmall: {
+    color: "#94a3b8",
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "center",
+    fontStyle: "italic",
+  },
+  gateBold: {
+    color: "#fef3c7",
+    fontWeight: "700",
+  },
+  gateButtons: {
+    gap: 12,
+  },
+  gatePrimaryButton: {
+    backgroundColor: "#2563eb",
+    paddingVertical: 16,
+    borderRadius: 10,
+    alignItems: "center",
+  },
+  gatePrimaryText: {
+    color: "#ffffff",
+    fontSize: 16,
+    fontWeight: "700",
+  },
+  gateSecondaryButton: {
+    backgroundColor: "transparent",
+    paddingVertical: 14,
+    borderRadius: 10,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: "#475569",
+  },
+  gateSecondaryText: {
+    color: "#cbd5e1",
+    fontSize: 15,
+    fontWeight: "500",
   },
 });

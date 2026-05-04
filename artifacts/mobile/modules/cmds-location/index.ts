@@ -13,6 +13,23 @@ export type ServiceConfig = {
 type Subscription = { remove: () => void };
 type Listener = (event: Record<string, unknown>) => void;
 
+export type DiagnosticsSnapshot = {
+  dozeMode?: boolean;
+  batteryOptIgnored?: boolean;
+  standbyBucket?: number;
+  standbyBucketLabel?: string;
+  manufacturer?: string;
+  model?: string;
+  sdkInt?: number;
+};
+
+export type OemInfo = {
+  manufacturer: string;
+  isRecognized: boolean;
+  displayName: string;
+  instructions: string;
+};
+
 type NativeMod = {
   startService(config: ServiceConfig): Promise<void>;
   stopService(): Promise<void>;
@@ -26,6 +43,10 @@ type NativeMod = {
   getAccessToken(): Promise<string | null>;
   requestBatteryOptimizationExemption(): Promise<void>;
   pushCurrentTokenToWebView(): Promise<void>;
+  getDiagnosticsSnapshot(): Promise<DiagnosticsSnapshot>;
+  isBatteryOptimizationIgnored(): Promise<boolean>;
+  openOemBatterySettings(): Promise<string | null>;
+  getOemInfo(): Promise<OemInfo>;
   addListener(eventName: string): void;
   removeListeners(count: number): void;
 };
@@ -87,6 +108,24 @@ export const CmdsLocation = {
 
   pushCurrentTokenToWebView: (): Promise<void> =>
     _mod?.pushCurrentTokenToWebView() ?? Promise.resolve(),
+
+  getDiagnosticsSnapshot: (): Promise<DiagnosticsSnapshot> =>
+    _mod?.getDiagnosticsSnapshot() ?? Promise.resolve({}),
+
+  isBatteryOptimizationIgnored: (): Promise<boolean> =>
+    _mod?.isBatteryOptimizationIgnored() ?? Promise.resolve(true),
+
+  openOemBatterySettings: (): Promise<string | null> =>
+    _mod?.openOemBatterySettings() ?? Promise.resolve(null),
+
+  getOemInfo: (): Promise<OemInfo> =>
+    _mod?.getOemInfo() ??
+    Promise.resolve({
+      manufacturer: "",
+      isRecognized: false,
+      displayName: "",
+      instructions: "",
+    }),
 
   addListener: (
     eventName: string,

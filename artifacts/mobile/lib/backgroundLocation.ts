@@ -734,6 +734,7 @@ export async function startBackgroundLocation(
       void logIngest("service_state", {
         serviceRunning: false,
         source: "callSign_update",
+        ...(await fetchDiagnosticsForLog()),
       });
       await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
     } else {
@@ -751,6 +752,7 @@ export async function startBackgroundLocation(
     void logIngest("service_state", {
       serviceRunning: true,
       source: callSign ?? undefined,
+      ...(await fetchDiagnosticsForLog()),
     });
     await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
       accuracy: Location.Accuracy.High,
@@ -785,8 +787,43 @@ export async function stopBackgroundLocation(): Promise<void> {
   const isStarted =
     await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
   if (isStarted) {
-    void logIngest("service_state", { serviceRunning: false });
+    void logIngest("service_state", {
+      serviceRunning: false,
+      ...(await fetchDiagnosticsForLog()),
+    });
     await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+  }
+}
+
+/**
+ * Vraagt de native diagnose-snapshot op (Doze, battery-opt, standby bucket,
+ * manufacturer, model, sdkInt) en zet hem om in de partial detail die we
+ * meegeven aan logIngest("service_state", ...). Op iOS / web geeft de
+ * native module een lege snapshot en krijgen we een lege spread terug.
+ */
+async function fetchDiagnosticsForLog(): Promise<{
+  dozeMode?: boolean;
+  batteryOptIgnored?: boolean;
+  standbyBucket?: number;
+  standbyBucketLabel?: string;
+  manufacturer?: string;
+  model?: string;
+  sdkInt?: number;
+}> {
+  if (Platform.OS !== "android") return {};
+  try {
+    const snap = await CmdsLocation.getDiagnosticsSnapshot();
+    return {
+      dozeMode: snap.dozeMode,
+      batteryOptIgnored: snap.batteryOptIgnored,
+      standbyBucket: snap.standbyBucket,
+      standbyBucketLabel: snap.standbyBucketLabel,
+      manufacturer: snap.manufacturer,
+      model: snap.model,
+      sdkInt: snap.sdkInt,
+    };
+  } catch {
+    return {};
   }
 }
 
