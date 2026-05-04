@@ -23,7 +23,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   hasSeenOemInstructions,
   isBatteryOptIgnoredNative,
-  isIgnoringBatteryOptimizationsGranted,
   markOemInstructionsDone,
   openAppDetailsSettings,
   requestIgnoreBatteryOptimizations,
@@ -322,10 +321,6 @@ export default function Index() {
   // Ingest diagnose log state
   const [showIngestDiag, setShowIngestDiag] = useState(false);
   const [ingestLogEntries, setIngestLogEntries] = useState<IngestLogEntry[]>([]);
-
-  // Battery optimalisatie: bijhouden of de gebruiker de flow heeft doorlopen.
-  // Wordt gebruikt voor de waarschuwingsbanner als unit gekoppeld is.
-  const [batteryOptGranted, setBatteryOptGranted] = useState(true);
 
   // Hard-gate: Android-only blokkerende modal die de app onbruikbaar maakt
   // tot de gebruiker batterijoptimalisatie écht heeft uitgezet (gemeten via
@@ -741,17 +736,6 @@ export default function Index() {
     startBackgroundLocation().catch(() => undefined);
   }, [permissionState]);
 
-  // Check battery optimisation state on mount, bij elke permission-change
-  // EN bij elke voorgrond-overgang. Door dit aan appActive te koppelen
-  // gaat de banner-flag nooit uit sync met de werkelijke OS-state, zelfs
-  // als de gebruiker buiten de hard-gate om naar Instellingen zou gaan.
-  useEffect(() => {
-    if (Platform.OS !== "android") return;
-    isIgnoringBatteryOptimizationsGranted()
-      .then((granted) => setBatteryOptGranted(granted))
-      .catch(() => undefined);
-  }, [permissionState, appActive]);
-
   // ── HARD GATE: native roundtrip-check ───────────────────────────────────
   // Roept Android PowerManager rechtstreeks aan om te zien of de battery-
   // opt vrijstelling *echt* is verleend (niet alleen "user heeft op de
@@ -795,7 +779,9 @@ export default function Index() {
         }
       }
     } catch {
-      // Native module faalt? Niet falen — laat de oude banner-UX als fallback.
+      // Native module faalt? Niet falen — bij volgende appActive transitie
+      // proberen we het opnieuw. De gebruiker raakt nooit "stuck" want zonder
+      // succesvolle roundtrip blijft showBatteryGate op zijn vorige waarde.
     } finally {
       recheckInFlightRef.current = false;
     }
@@ -1030,11 +1016,10 @@ export default function Index() {
           unitId,
           source: message.callSign ?? null,
         });
-        // Re-check battery optimalisatie bij elke unit-koppeling.
-        // Als niet granted → banner verschijnt automatisch in de UI.
-        isIgnoringBatteryOptimizationsGranted()
-          .then((granted) => setBatteryOptGranted(granted))
-          .catch(() => undefined);
+        // Re-check battery optimalisatie bij elke unit-koppeling via de
+        // native roundtrip — herbruikt de hard-gate logica zodat de modal
+        // direct verschijnt als blijkt dat exemption inmiddels weg is.
+        void recheckBatteryGate();
         const now = new Date().toISOString();
         const pairs: [string, string][] = [
           ["cmds_active_unit_id", unitId],
@@ -2455,27 +2440,6 @@ const styles = StyleSheet.create({
   ingestEntryText: {
     fontSize: 10,
     fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
-  },
-  batteryBanner: {
-    position: "absolute",
-    left: 12,
-    right: 12,
-    backgroundColor: "#92400e",
-    borderRadius: 8,
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    zIndex: 100,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.4,
-    shadowRadius: 4,
-    elevation: 6,
-  },
-  batteryBannerText: {
-    color: "#fef3c7",
-    fontSize: 12,
-    fontWeight: "600",
-    textAlign: "center",
   },
   gateContainer: {
     flex: 1,
