@@ -107,7 +107,14 @@ let _lastKnownLocation: Location.LocationObject | null = null;
 
 // Bewaar het actieve callSign zodat startBackgroundLocation() weet of de
 // foreground-service notificatie bijgewerkt moet worden.
+// In-memory: wordt bij JS-runtime-kill gereset naar null. Persisted via
+// AsyncStorage zodat we na een achtergrond-kill niet onnodig stop+herstart.
 let _activeCallSign: string | null = null;
+const ACTIVE_CALL_SIGN_KEY = "cmds_active_call_sign_service";
+
+// Mutex: voorkomt gelijktijdige startBackgroundLocation() aanroepen die
+// elk een stop+herstart triggeren (race condition bij AppState+onUnitLinked).
+let _startLocationInProgress = false;
 
 // Throttle: postForegroundLocation() is now called directly from the watcher
 // callback (every ~5s). We only actually POST every 10s so the backend sees
@@ -667,53 +674,97 @@ export async function startBackgroundLocation(
 ): Promise<void> {
   if (Platform.OS === "web") return;
 
-  // Op Android draait de Expo task parallel aan de Kotlin LocationTrackingService.
-  // De Expo task doet GPS-posting; de Kotlin service doet token-management.
-  // Token-refresh is uitgeschakeld in de Expo task (skipTokenRefresh=true in
-  // postLocationIfLinked) om het "refresh_token_already_used" conflict te voorkomen.
-
-  const alreadyStarted =
-    await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
-
-  if (alreadyStarted) {
-    // Geen callSign-wijziging — niets te doen
-    if (!callSign || callSign === _activeCallSign) return;
-    // Nieuw callSign — stop de service om de notificatietitel bij te werken
-    void logIngest("service_state", {
-      serviceRunning: false,
-      source: "callSign_update",
-    });
-    await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+  // ── Mutex: voorkomt gelijktijdige aanroepen ──────────────────────────────
+  // Probleem: AppState-useEffect en onUnitLinked-handler roepen beiden
+  // startBackgroundLocation() aan na app-naar-voorgrond. Beide zien
+  // _activeCallSign=null (JS-runtime kill reset het) → beide triggeren
+  // een stop+herstart → twee GPS-gaten direct na voorgrond-terugkeer.
+  // Oplossing: zodra een aanroep begint, blokkeren we de rest.
+  if (_startLocationInProgress) {
+    console.log("[CMDS-GPS] startBackgroundLocation: al bezig — skip");
+    return;
   }
+  _startLocationInProgress = true;
 
-  _activeCallSign = callSign ?? null;
-  const notifTitle = callSign ? `CMDS — ${callSign} actief` : "CMDS deelt je locatie";
+  try {
+    // ── Herstel _activeCallSign uit AsyncStorage na JS-runtime-kill ─────────
+    // Wanneer Android de JS-runtime killt (bijv. Doze, OEM battery manager)
+    // wordt _activeCallSign gereset naar null. Bij de eerstvolgende aanroep
+    // lezen we de opgeslagen waarde zodat we niet onnodig stop+herstart doen
+    // als het callSign onveranderd is.
+    if (_activeCallSign === null) {
+      try {
+        const stored = await AsyncStorage.getItem(ACTIVE_CALL_SIGN_KEY);
+        if (stored) _activeCallSign = stored;
+      } catch {
+        // Non-critical — proceed with null
+      }
+    }
 
-  void logIngest("service_state", {
-    serviceRunning: true,
-    source: callSign ?? undefined,
-  });
-  await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
-    accuracy: Location.Accuracy.High,
-    // KRITIEK: 10s interval — was 30s. Elke 10s een fix ook bij stilstand.
-    timeInterval: 10_000,
-    distanceInterval: 0,
-    // deferredUpdatesInterval op 10s voorkomt dat Android updates batcht
-    // en vertraagd aanlevert tijdens Doze-mode.
-    deferredUpdatesInterval: 10_000,
-    deferredUpdatesDistance: 0,
-    showsBackgroundLocationIndicator: true,
-    pausesUpdatesAutomatically: false,
-    foregroundService: {
-      notificationTitle: notifTitle,
-      notificationBody: "Locatie wordt gedeeld met de meldkamer.",
-      notificationColor: "#0b1d3a",
-    },
-  });
+    const alreadyStarted =
+      await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
+
+    if (alreadyStarted) {
+      // Geen callSign-wijziging — niets te doen
+      if (!callSign || callSign === _activeCallSign) return;
+      // Nieuw callSign — stop de service om de notificatietitel bij te werken.
+      // KRITIEK: zet _activeCallSign VÓÓR de await zodat gelijktijdige aanroepen
+      // (die ondanks de mutex toch doorglipten via _startLocationInProgress=false
+      // op de vorige iteratie) de nieuwe waarde zien.
+      _activeCallSign = callSign;
+      try {
+        await AsyncStorage.setItem(ACTIVE_CALL_SIGN_KEY, callSign);
+      } catch { /* non-critical */ }
+      void logIngest("service_state", {
+        serviceRunning: false,
+        source: "callSign_update",
+      });
+      await Location.stopLocationUpdatesAsync(LOCATION_TASK_NAME);
+    } else {
+      // Service was niet actief — sla callSign op vóór de start
+      _activeCallSign = callSign ?? null;
+      if (callSign) {
+        try {
+          await AsyncStorage.setItem(ACTIVE_CALL_SIGN_KEY, callSign);
+        } catch { /* non-critical */ }
+      }
+    }
+
+    const notifTitle = callSign ? `CMDS — ${callSign} actief` : "CMDS deelt je locatie";
+
+    void logIngest("service_state", {
+      serviceRunning: true,
+      source: callSign ?? undefined,
+    });
+    await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
+      accuracy: Location.Accuracy.High,
+      // KRITIEK: 10s interval — was 30s. Elke 10s een fix ook bij stilstand.
+      timeInterval: 10_000,
+      distanceInterval: 0,
+      // deferredUpdatesInterval op 10s voorkomt dat Android updates batcht
+      // en vertraagd aanlevert tijdens Doze-mode.
+      deferredUpdatesInterval: 10_000,
+      deferredUpdatesDistance: 0,
+      showsBackgroundLocationIndicator: true,
+      pausesUpdatesAutomatically: false,
+      foregroundService: {
+        notificationTitle: notifTitle,
+        notificationBody: "Locatie wordt gedeeld met de meldkamer.",
+        notificationColor: "#0b1d3a",
+      },
+    });
+  } finally {
+    _startLocationInProgress = false;
+  }
 }
 
 export async function stopBackgroundLocation(): Promise<void> {
   if (Platform.OS === "web") return;
+
+  _activeCallSign = null;
+  try {
+    await AsyncStorage.removeItem(ACTIVE_CALL_SIGN_KEY);
+  } catch { /* non-critical */ }
 
   const isStarted =
     await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK_NAME);
