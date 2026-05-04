@@ -858,8 +858,9 @@ export default function Index() {
       if (alreadyGranted || cancelled) return;
       Alert.alert(
         "Houd CMDS draaien",
-        "GPS met scherm uit werkt alleen als CMDS uitgesloten is van batterijoptimalisatie. " +
-          "Tik 'Toestaan' op het volgende scherm om te zorgen dat GPS ook met vergrendeld scherm blijft werken.",
+        "GPS met scherm uit werkt alleen als CMDS uitgesloten is van batterijoptimalisatie.\n\n" +
+          "Tik 'Instellen' en vervolgens 'Toestaan' (of ga naar Batterij → Geen beperkingen) " +
+          "zodat GPS ook met vergrendeld scherm blijft werken.",
         [
           {
             text: "Later",
@@ -869,9 +870,15 @@ export default function Index() {
           {
             text: "Instellen",
             onPress: async () => {
-              await requestIgnoreBatteryOptimizations();
-              await markBatteryOptGranted();
-              setBatteryOptGranted(true);
+              // Alleen als er daadwerkelijk een scherm geopend is, markeren we
+              // de flow als voltooid. Als alle intents mislukken (bijv. bij een
+              // onbekende OEM) krijgt de gebruiker bij de volgende start opnieuw
+              // de prompt — zodat we nooit stil mislukken.
+              const opened = await requestIgnoreBatteryOptimizations();
+              if (opened) {
+                await markBatteryOptGranted();
+                setBatteryOptGranted(true);
+              }
             },
           },
         ],

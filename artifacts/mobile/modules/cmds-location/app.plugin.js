@@ -42,6 +42,10 @@ module.exports = function withCmdsLocation(config) {
     };
     addPerm("android.permission.RECEIVE_BOOT_COMPLETED");
     addPerm("android.permission.WAKE_LOCK");
+    // Vereist voor android.settings.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS intent:
+    // zonder deze permissie in het manifest gooit Android een SecurityException
+    // waardoor het dialoogvenster nooit verschijnt.
+    addPerm("android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS");
 
     return cfg;
   });
