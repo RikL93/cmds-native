@@ -1084,11 +1084,42 @@ export default function Index() {
           typeof message.token === "string" && message.token.length > 0
             ? message.token
             : null;
-        // Save token, then immediately re-check linked unit so background
-        // task picks up the freshest answer without waiting for next poll.
+
+        // ── KRITIEK: token=null betekent dat Lovable's AuthStore een SIGNED_OUT
+        // event heeft gezien (gebruiker uit de webview uitgelogd). Lovable
+        // heeft GEEN aparte onAuthCleared/notifyNativeUnitUnlinked-call op
+        // logout — alleen syncSupabaseToken met leeg localStorage. Wij moeten
+        // hier dus zelf de hele native staat opruimen, anders blijft de
+        // foreground-notificatie hangen en blijft GPS proberen te POSTen
+        // (faalt 401 in een loop). Identiek aan unit_unlinked-flow + tokens.
+        if (!token) {
+          void logIngest("bridge_event", { bridgeEvent: "supabase_token_cleared" });
+          console.log("[CMDS-BRIDGE] supabase_token=null → logout opgemerkt → GPS stop + state wissen");
+          AsyncStorage.multiRemove([
+            "cmds_active_unit_id",
+            "cmds_active_unit_call_sign",
+            "cmds_active_unit_event_id",
+            "cmds_active_organization_id",
+            "cmds.supabase.access_token",
+            "cmds.supabaseRefreshToken",
+            "cmds.supabaseTokenExpiresAt",
+            "cmds_supabase_user_id",
+          ]).catch(() => undefined);
+          updateAccessToken(null);
+          setBridgeUnitId(null);
+          setBridgeCallSign(null);
+          setUnitOrgId(null);
+          setTokenUserId(null);
+          setTokenExpiresAt(null);
+          stopBackgroundLocation().catch(() => undefined);
+          CmdsLocation.stopService().catch(() => undefined);
+          return;
+        }
+
+        // Token aanwezig → opslaan en linked-status herchecken zodat de
+        // background task direct met het verse antwoord verder kan.
         setSupabaseAccessToken(token)
           .then(async () => {
-            if (!token) return;
             const status = await fetchLinkedUnitStatus(token);
             const patch = diagnosticsPatchFromLinkedStatus(status);
             const current = await getDiagnostics();

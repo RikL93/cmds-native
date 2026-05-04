@@ -644,6 +644,34 @@ if (Platform.OS !== "web" && !TaskManager.isTaskDefined(LOCATION_TASK_NAME)) {
       });
     }
 
+    // ── Anti-race: Kotlin foreground-service is op Android de PRIMAIRE poster.
+    // Als die draait, mag de Expo background task NIET ook posten — anders
+    // botsen ze op de Postgres `unit_locations` upsert (zelfde unit_id) en
+    // krijgen we sporadisch HTTP 500 Internal Server Error van de edge function.
+    // De Expo task blijft wel diagnostics + last_known_location bijwerken
+    // zodat hij direct kan invallen als de Kotlin service onverwacht stopt.
+    if (Platform.OS === "android") {
+      try {
+        const kotlinRunning = await CmdsLocation.isServiceRunning();
+        if (kotlinRunning) {
+          console.log(
+            "[CMDS-GPS] expo-bg POST overgeslagen — Kotlin service is primaire poster",
+          );
+          await patchDiagnostics({
+            lastSkipReason: "kotlin_primary_poster_running",
+            postSkippedCount: (await getDiagnostics()).postSkippedCount + 1,
+          });
+          return;
+        }
+        // Kotlin service down → expo-bg neemt het over (fallback pad).
+        console.log(
+          "[CMDS-GPS] Kotlin service down — expo-bg neemt POST over (fallback)",
+        );
+      } catch {
+        // CmdsLocation kan niet beschikbaar zijn (oude build) → val terug op POST.
+      }
+    }
+
     for (const location of locations) {
       await postLocationIfLinked(
         location,
