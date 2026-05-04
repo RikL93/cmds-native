@@ -1085,16 +1085,10 @@ export default function Index() {
             ? message.token
             : null;
 
-        // ── KRITIEK: token=null betekent dat Lovable's AuthStore een SIGNED_OUT
-        // event heeft gezien (gebruiker uit de webview uitgelogd). Lovable
-        // heeft GEEN aparte onAuthCleared/notifyNativeUnitUnlinked-call op
-        // logout — alleen syncSupabaseToken met leeg localStorage. Wij moeten
-        // hier dus zelf de hele native staat opruimen, anders blijft de
-        // foreground-notificatie hangen en blijft GPS proberen te POSTen
-        // (faalt 401 in een loop). Identiek aan unit_unlinked-flow + tokens.
+        // token=null = web logout. Lovable has no onAuthCleared call, so we
+        // must clean up native state here: stop GPS + clear unit/token keys.
         if (!token) {
           void logIngest("bridge_event", { bridgeEvent: "supabase_token_cleared" });
-          console.log("[CMDS-BRIDGE] supabase_token=null → logout opgemerkt → GPS stop + state wissen");
           AsyncStorage.multiRemove([
             "cmds_active_unit_id",
             "cmds_active_unit_call_sign",
