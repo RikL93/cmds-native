@@ -58,8 +58,6 @@ import {
   type IngestLogEntry,
 } from "@/lib/ingestLog";
 
-const BATTERY_PROMPT_FLAG_KEY = "cmds.askedBatteryOptimization";
-
 const TARGET_URL = "https://cmdsevent.nl";
 const SUPABASE_PROJECT_REF = "txauyjkivyzgxetmadkj";
 const FOREGROUND_LINKED_POLL_MS = 15_000;
@@ -1274,21 +1272,14 @@ export default function Index() {
     await refreshDiagnostics();
   }, [refreshDiagnostics]);
 
-  const handleRequestBatteryOptimization = useCallback(async () => {
-    await requestIgnoreBatteryOptimizations();
-    // GEEN optimistische markBatteryOptGranted() meer — we wachten op de
-    // native PowerManager-roundtrip via recheckBatteryGate(), zodat de
-    // AsyncStorage-vlag NOOIT uit sync raakt met de werkelijke OS-state.
-    setTimeout(() => void recheckBatteryGate(), 500);
-  }, [recheckBatteryGate]);
-
-  // Hard-gate handlers: de gebruiker kan ALLEEN via "Open instellingen" of
-  // "Sluit app" doorgaan — er is geen sluit-knop op de modal zelf.
+  // Eén canonical handler voor het openen van het Android battery-opt
+  // dialog/settings. Gebruikt door:
+  //   1. de hard-gate Modal ("Open instellingen")
+  //   2. de Diagnose-knop "Negeer batterijoptimalisatie"
+  // Bron-van-waarheid voor de modal-state is recheckBatteryGate(), die
+  // automatisch draait bij elke appActive transitie via PowerManager.
   const handleOpenBatterySettings = useCallback(async () => {
     await requestIgnoreBatteryOptimizations();
-    // GEEN optimistische flag — recheckBatteryGate() bij appActive change
-    // controleert via PowerManager of de vrijstelling écht actief is en
-    // zet dan pas batteryOptGranted via een nieuwe ronde isIgnoring*().
   }, []);
 
   const handleExitApp = useCallback(() => {
@@ -2120,7 +2111,7 @@ export default function Index() {
 
                 <TouchableOpacity
                   style={styles.primaryButton}
-                  onPress={handleRequestBatteryOptimization}
+                  onPress={handleOpenBatterySettings}
                   activeOpacity={0.8}
                 >
                   <Text style={styles.primaryButtonText}>
