@@ -12,6 +12,9 @@ expo-env.d.ts
 # Native
 ios/
 android/
+# Kotlin module-broncode WEL tracken (negeer de android/ regel hierboven
+# voor onze eigen custom native module — dit is broncode, geen buildoutput)
+!modules/cmds-location/android/
 *.orig.*
 *.jks
 *.p8

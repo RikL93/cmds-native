@@ -1,0 +1,74 @@
+Grote kans dat de Replit Agent één van deze drie dingen is vergeten:
+
+1. De app.json Configuratie (De meest gemaakte fout)
+
+Voor achtergrond-GPS in Expo moet je de expo-location plugin expliciet configureren. Als dit niet in je app.json staat, stript Android de achtergrond-rechten bij het bouwen van de APK.
+
+Check of dit in je app.json staat:
+
+JSON
+{
+  "expo": {
+    "android": {
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "FOREGROUND_SERVICE",
+        "FOREGROUND_SERVICE_LOCATION"
+      ],
+      "package": "com.jouwnaam.cmdsnative"
+    },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationAlwaysPermission": "Deze app heeft altijd toegang tot je locatie nodig om de route te registreren, ook op de achtergrond."
+        }
+      ]
+    ]
+  }
+}
+Zonder die plugins sectie werkt de achtergrond-locatie simpelweg niet in een APK, ook al lijkt je code in Replit wel goed.
+
+2. De TaskManager moet BUITEN je component staan
+
+De Replit Agent zet de code voor het bijhouden van de locatie vaak binnen in de App() functie of een useEffect. Zodra je app naar de achtergrond gaat, "bevriest" React Native die componenten.
+
+Zo moet het eruit zien in je code (meestal App.js of een service bestand):
+
+JavaScript
+import * as TaskManager from 'expo-task-manager';
+import * as Location from 'expo-location';
+
+const LOCATION_TASK_NAME = 'background-location-task';
+
+// DIT MOET BUITEN DE APP COMPONENT STAAN!
+TaskManager.defineTask(LOCATION_TASK_NAME, ({ data, error }) => {
+  if (error) {
+    console.error(error);
+    return;
+  }
+  if (data) {
+    const { locations } = data;
+    console.log('Nieuwe locatie in achtergrond:', locations);
+    // Hier stuur je de data naar je server/database
+  }
+});
+3. Android 14+ Specifieke Fix (Foreground Service)
+
+Sinds Android 14 (en de nieuwste Expo versies) is het verplicht om aan te geven waarom je een voorgrondservice gebruikt. Als je dit niet doet, kapt Android de verbinding af zodra het scherm uitgaat.
+
+In je functie waar je de tracking start (startLocationUpdatesAsync), moet je dit toevoegen:
+
+JavaScript
+await Location.startLocationUpdatesAsync(LOCATION_TASK_NAME, {
+  accuracy: Location.Accuracy.High,
+  // Cruciaal voor Android:
+  foregroundService: {
+    notificationTitle: "GPS Tracking Actief",
+    notificationBody: "Je locatie wordt op de achtergrond bijgehouden",
+    notificationColor: "#FF0000",
+  },
+  pausesUpdatesAutomatically: false, // Zorgt dat hij niet stopt als je even stilstaat
+});

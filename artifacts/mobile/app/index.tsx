@@ -57,6 +57,7 @@ import {
   logIngest,
   type IngestLogEntry,
 } from "@/lib/ingestLog";
+import { BUILD_FINGERPRINT } from "@/lib/buildInfo";
 
 const TARGET_URL = "https://cmdsevent.nl";
 const SUPABASE_PROJECT_REF = "txauyjkivyzgxetmadkj";
@@ -1600,6 +1601,9 @@ export default function Index() {
             </TouchableOpacity>
           </View>
 
+          {/* Build fingerprint — bewijst welke code er in de APK zit */}
+          <Text style={styles.ingestBuildTag}>build: {BUILD_FINGERPRINT}</Text>
+
           {/* Status summary */}
           <View style={styles.ingestStatusBar}>
             <Text style={styles.ingestStatusText}>
@@ -2413,6 +2417,16 @@ const styles = StyleSheet.create({
     paddingBottom: 6,
     borderBottomWidth: 1,
     borderBottomColor: "#1e3a6e",
+  },
+  ingestBuildTag: {
+    color: "#334155",
+    fontSize: 10,
+    fontFamily: "monospace",
+    paddingHorizontal: 12,
+    paddingVertical: 4,
+    backgroundColor: "#0f172a",
+    borderBottomWidth: 1,
+    borderBottomColor: "#1e293b",
   },
   ingestStatusBar: {
     backgroundColor: "#0f172a",
