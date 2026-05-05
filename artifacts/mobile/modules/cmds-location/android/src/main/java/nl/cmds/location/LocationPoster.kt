@@ -74,6 +74,11 @@ object LocationPoster {
 
     private suspend fun flush() {
         if (!flushMutex.tryLock()) return
+        // Vlag: bijhouden of DEZE coroutine de mutex al heeft vrijgegeven.
+        // Nodig voor het NETWORK_FAIL-pad: daar unlockten we vroeg, en de
+        // finally-block mag dan niet nóg een keer unlocken — dat zou de mutex
+        // kunnen vrijgeven die inmiddels door een andere coroutine is vergrendeld.
+        var released = false
         try {
             while (true) {
                 val payload = synchronized(queue) { queue.firstOrNull() } ?: break
@@ -107,8 +112,11 @@ object LocationPoster {
                             mapOf("status" to 0, "message" to "network", "willRetry" to true) +
                                 diagSnapshot(),
                         )
-                        // Release de mutex en plan een herpoging na backoff,
-                        // zodat we ook zonder nieuwe locaties blijven retrying.
+                        // Geef de mutex vrij vóór de backoff-delay zodat enqueue()
+                        // een nieuwe flush() kan starten als er een locatie binnenkomt
+                        // tijdens de wachttijd. released=true zorgt dat de finally-block
+                        // de mutex NIET nogmaals vrijgeeft.
+                        released = true
                         flushMutex.unlock()
                         delay(retryAfter)
                         scope.launch { flush() }
@@ -117,7 +125,7 @@ object LocationPoster {
                 }
             }
         } finally {
-            if (flushMutex.isLocked) flushMutex.unlock()
+            if (!released) flushMutex.unlock()
         }
     }
 
