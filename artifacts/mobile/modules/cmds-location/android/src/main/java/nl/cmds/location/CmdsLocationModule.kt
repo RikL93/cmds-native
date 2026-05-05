@@ -96,11 +96,16 @@ class CmdsLocationModule : Module() {
 
         AsyncFunction("stopService") {
             val ctx = appContext.reactContext ?: return@AsyncFunction
-            ctx.stopService(Intent(ctx, LocationTrackingService::class.java))
-            LocationWatchdogWorker.cancel(ctx)
-            LocationPoster.clear()
-            SupabaseTokenManager.clearTokens()
+            // KRITIEK: wis unit_id VOOR stopService() zodat onDestroy() geen
+            // WorkManager-herstart plant. ctx.stopService() is asynchroon —
+            // onDestroy() kan draaien voordat de regels eronder zijn uitgevoerd.
+            // Als unit_id op dat moment nog aanwezig is, ziet onDestroy() het
+            // als een onverwachte kill en plant hij een restart na 15s.
             LocationStore.clear()
+            SupabaseTokenManager.clearTokens()
+            LocationPoster.clear()
+            LocationWatchdogWorker.cancel(ctx)
+            ctx.stopService(Intent(ctx, LocationTrackingService::class.java))
         }
 
         AsyncFunction("isServiceRunning") {
