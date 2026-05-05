@@ -29,6 +29,7 @@ buildscript {
 }
 
 android {
+  namespace 'nl.cmds.location'
   compileSdkVersion safeExtGet('compileSdkVersion', 35)
 
   defaultConfig {
