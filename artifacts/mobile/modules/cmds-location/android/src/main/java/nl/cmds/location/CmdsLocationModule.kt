@@ -52,7 +52,7 @@ class CmdsLocationModule : Module() {
         }
 
         AsyncFunction("startService") { config: ServiceConfig ->
-            val ctx = appContext.reactContext ?: return@AsyncFunction
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
 
             // Debounce: als de service al draait én dezelfde unit_id heeft,
             // update alleen de tokens en skip de stop/start. Dit voorkomt de
@@ -69,7 +69,7 @@ class CmdsLocationModule : Module() {
                     config.refreshToken,
                     config.expiresAt.toLong(),
                 )
-                return@AsyncFunction
+                return@AsyncFunction null
             }
 
             // Sla unit-config op voor LocationPoster en Watchdog
@@ -95,7 +95,7 @@ class CmdsLocationModule : Module() {
         }
 
         AsyncFunction("stopService") {
-            val ctx = appContext.reactContext ?: return@AsyncFunction
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
             // KRITIEK: wis unit_id VOOR stopService() zodat onDestroy() geen
             // WorkManager-herstart plant. ctx.stopService() is asynchroon —
             // onDestroy() kan draaien voordat de regels eronder zijn uitgevoerd.
@@ -142,7 +142,7 @@ class CmdsLocationModule : Module() {
             // getValidToken() refresht proactief als token < 5 min geldig is.
             // runBlocking is hier veilig: AsyncFunction draait al op achtergrond-thread.
             val token = runBlocking { SupabaseTokenManager.getValidToken() }
-                ?: return@AsyncFunction
+                ?: return@AsyncFunction null
 
             val refreshToken = LocationStore.getString("refresh_token") ?: ""
             val expiresAt = LocationStore.getLong("token_expires_at", 0L)
@@ -169,7 +169,7 @@ class CmdsLocationModule : Module() {
         }
 
         AsyncFunction("requestBatteryOptimizationExemption") {
-            val ctx = appContext.reactContext ?: return@AsyncFunction
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
             val pm = ctx.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager
             if (!pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
                 val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
