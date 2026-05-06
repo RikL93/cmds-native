@@ -1107,14 +1107,27 @@ export default function Index() {
         CmdsLocation.stopService().catch(() => undefined);
       } else if (message.type === "auth_cleared") {
         void logIngest("bridge_event", { bridgeEvent: "onAuthCleared" });
+        // Wis zowel tokens ALS unit-IDs. Zonder dit blijft cmds_active_unit_id
+        // in AsyncStorage staan waardoor de autostart-recovery bij een app-resume
+        // de Kotlin service en Expo background task opnieuw zou starten — ook voor
+        // een bewust uitgelogde gebruiker.
         AsyncStorage.multiRemove([
           "cmds.supabase.access_token",
           "cmds.supabaseRefreshToken",
           "cmds.supabaseTokenExpiresAt",
           "cmds_supabase_user_id",
+          "cmds_active_unit_id",
+          "cmds_active_unit_call_sign",
+          "cmds_active_unit_event_id",
+          "cmds_active_organization_id",
         ]).catch(() => undefined);
         updateAccessToken(null);
-        console.log("[CMDS-BRIDGE] auth_cleared → tokens gewist");
+        setBridgeUnitId(null);
+        setBridgeCallSign(null);
+        setUnitOrgId(null);
+        stopBackgroundLocation().catch(() => undefined);
+        CmdsLocation.stopService().catch(() => undefined);
+        console.log("[CMDS-BRIDGE] auth_cleared → GPS gestopt + tokens + unit gewist");
       } else if (message.type === "start_gps") {
         startBackgroundLocation().catch(() => undefined);
       } else if (message.type === "stop_gps") {
