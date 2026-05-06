@@ -1,0 +1,55 @@
+CONTEXT
+=======
+Onze CMDS-webapp draait in een Expo/React-Native WebView. De native shell doet 
+background-GPS en heeft zijn eigen Supabase-sessie (access + refresh token in 
+AsyncStorage onder de key `sb-txauyjkivyzgxetmadkj-auth-token`).
+
+Probleem: WebView en native shell hebben elk hun eigen Supabase-client met 
+autoRefreshToken: true. Wanneer de WebView lang inactief is (telefoon in zak, 
+scherm uit, app op achtergrond), refresht de native shell het token meermaals. 
+Bij heropenen probeert de WebView te refreshen met een verouderd refresh-token 
+→ Supabase markeert dit als hergebruik (`refresh_token_already_used`, 
+"Possible abuse attempt: 699") en trekt de sessie in. De gebruiker moet dan 
+opnieuw inloggen, terwijl de native GPS-worker wel doorloopt.
+
+DE WEBAPP IS AL AANGEPAST
+=========================
+De webapp roept nu bij elke visibility/focus-change `window.CMDS_NATIVE.getStoredSession()` 
+aan en past de teruggegeven sessie toe via `supabase.auth.setSession()`. Daarnaast 
+luistert hij naar een `cmds-native-session` CustomEvent op `window`.
+
+WAT JIJ MOET DOEN IN DE NATIVE SHELL
+====================================
+1) Voeg aan `window.CMDS_NATIVE` een nieuwe methode toe:
+
+   getStoredSession(): { accessToken: string; refreshToken: string; expiresAt: number | null } | null
+   (mag ook async zijn — Promise wordt door de webapp afgehandeld)
+
+   Implementatie: lees de Supabase-sessie uit AsyncStorage (key: 
+   `sb-txauyjkivyzgxetmadkj-auth-token`), parse de JSON en retourneer:
+     {
+       accessToken: parsed.access_token,
+       refreshToken: parsed.refresh_token,
+       expiresAt: parsed.expires_at ?? null,  // unix seconds
+     }
+   Geef `null` terug als er geen sessie is of het token al verlopen is.
+
+2) Direct na elke succesvolle native-side token refresh (dus elke keer dat de 
+   native Supabase-client een TOKEN_REFRESHED event geeft), injecteer in de 
+   WebView dit JavaScript:
+
+     window.dispatchEvent(new CustomEvent('cmds-native-session', { 
+       detail: { 
+         accessToken: '<verse access_token>', 
+         refreshToken: '<verse refresh_token>', 
+         expiresAt: <expires_at as number or null>
+       } 
+     }));
+
+   Op die manier synchroniseert de WebView meteen — niet pas bij eerstvolgende 
+   focus.
+
+3) Belangrijk: de native Supabase-client moet de "leider" zijn voor refresh. 
+   Houd `autoRefreshToken: true` op native, en zorg dat de WebView's eigen 
+   refreshes nooit eerder gaan vuren. (De webapp blijft autoRefreshToken aan 
+   hebben als fallback voor wanneer er geen native shell is.)

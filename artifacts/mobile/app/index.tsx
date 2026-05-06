@@ -206,6 +206,31 @@ const INJECTED_BRIDGE = `
         });
       } catch(e) { return '{"error":"failed"}'; }
     },
+
+    // Haalt de huidige Supabase-sessie op vanuit de native AsyncStorage.
+    // De webapp roept dit aan bij elke visibility/focus-change om er zeker
+    // van te zijn dat de WebView Supabase-client hetzelfde (verse) token
+    // gebruikt als de native shell — die het token beheert en ververst
+    // tijdens Doze/achtergrond. Geeft een Promise terug; null als er geen
+    // sessie is. De native kant antwoordt via een cmds-stored-session-{reqId}
+    // CustomEvent dat door RN wordt geïnjecteerd.
+    getStoredSession: function() {
+      return new Promise(function(resolve) {
+        var reqId = Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        var eventName = 'cmds-stored-session-' + reqId;
+        var timer = setTimeout(function() {
+          window.removeEventListener(eventName, handler);
+          resolve(null);
+        }, 2000);
+        function handler(e) {
+          clearTimeout(timer);
+          window.removeEventListener(eventName, handler);
+          resolve((e.detail != null) ? e.detail : null);
+        }
+        window.addEventListener(eventName, handler);
+        send({ type: 'get_stored_session', reqId: reqId });
+      });
+    },
   };
 
   // Alias: Lovable may call window.CMDSNative (Capacitor convention) OR
@@ -912,6 +937,11 @@ export default function Index() {
             `  try{await c.auth.setSession({access_token:${safeAt},refresh_token:${safeRt}});}catch(e){}` +
             `}` +
             `}catch(e){}` +
+            // 3. cmds-native-session CustomEvent — webapp luistert hierop bij
+            //    elke visibility/focus-change als push-mechanisme naast de pull
+            //    via getStoredSession(). Beide dekken hetzelfde gebruik-geval:
+            //    WebView Supabase-client synchroon houden met de native token.
+            `window.dispatchEvent(new CustomEvent('cmds-native-session',{detail:{accessToken:${safeAt},refreshToken:${safeRt},expiresAt:${safeExp}}}));` +
             `window.dispatchEvent(new CustomEvent('onSupabaseTokenRefreshed',{detail:${JSON.stringify(payload)}}));` +
             `})();`,
         );
@@ -1246,6 +1276,39 @@ export default function Index() {
           const current = await getDiagnostics();
           setDiagnostics({ ...current, ...patch });
         })().catch(() => undefined);
+      } else if (message.type === "get_stored_session") {
+        // WebView vraagt om de huidige native sessie (pull-mechanisme).
+        // Wordt aangeroepen via window.CMDS_NATIVE.getStoredSession() bij elke
+        // visibility/focus-change om de WebView Supabase-client synchroon te
+        // houden met de native shell die het token beheert en ververst.
+        const reqId =
+          typeof message.reqId === "string" && message.reqId.length > 0
+            ? message.reqId
+            : null;
+        if (reqId) {
+          void (async () => {
+            const [[, accessToken], [, refreshToken], [, expiresAtRaw]] =
+              await AsyncStorage.multiGet([
+                "cmds.supabase.access_token",
+                "cmds.supabaseRefreshToken",
+                "cmds.supabaseTokenExpiresAt",
+              ]);
+            const result = accessToken
+              ? {
+                  accessToken,
+                  refreshToken: refreshToken ?? "",
+                  expiresAt: expiresAtRaw ? Number(expiresAtRaw) : null,
+                }
+              : null;
+            const safeResult = JSON.stringify(result);
+            const safeEventName = JSON.stringify(
+              "cmds-stored-session-" + reqId,
+            );
+            webViewRef.current?.injectJavaScript(
+              `window.dispatchEvent(new CustomEvent(${safeEventName},{detail:${safeResult}}));true;`,
+            );
+          })();
+        }
       }
     } catch {
       // Ignore malformed messages.
