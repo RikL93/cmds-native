@@ -1485,12 +1485,12 @@ export default function Index() {
   // Groen (ok):     alles OK — alle vijf condities zijn gezond
   const statusLevel = useMemo<"ok" | "warning" | "error">(() => {
     const hasToken = !!diagnostics && diagnostics.lastTokenLength > 0;
-    const hasUnit = !!bridgeUnitId;
+    const hasUnit = !!bridgeCallSign;
     const bgGpsOk = bgPermStatus === "GRANTED";
     if (!serviceActive || !hasToken || !hasUnit || !bgGpsOk) return "error";
     if (Platform.OS === "android" && !batteryOptIgnored) return "warning";
     return "ok";
-  }, [serviceActive, diagnostics, bridgeUnitId, batteryOptIgnored, bgPermStatus]);
+  }, [serviceActive, diagnostics, bridgeCallSign, batteryOptIgnored, bgPermStatus]);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
