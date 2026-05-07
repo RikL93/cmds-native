@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -345,6 +345,10 @@ export default function Index() {
   // Ingest diagnose log state
   const [showIngestDiag, setShowIngestDiag] = useState(false);
   const [ingestLogEntries, setIngestLogEntries] = useState<IngestLogEntry[]>([]);
+
+  // Productie-statusknop state
+  const [showStatusModal, setShowStatusModal] = useState(false);
+  const [batteryOptIgnored, setBatteryOptIgnored] = useState(true);
 
   // Hard-gate: Android-only blokkerende modal die de app onbruikbaar maakt
   // tot de gebruiker batterijoptimalisatie écht heeft uitgezet (gemeten via
@@ -778,6 +782,7 @@ export default function Index() {
     recheckInFlightRef.current = true;
     try {
       const ignored = await isBatteryOptIgnoredNative();
+      setBatteryOptIgnored(ignored);
       const shouldShowGate = !ignored && permissionState === "granted";
       // Alleen tonen wanneer permissions granted zijn én de battery-opt
       // vrijstelling ontbreekt; anders (initial state) niet flashen.
@@ -1474,6 +1479,15 @@ export default function Index() {
 
   const linkedLabel = linkedStatusLabel(diagnostics);
 
+  // Geaggregeerde status voor de statusknop kleur
+  const statusLevel = useMemo<"ok" | "warning" | "error">(() => {
+    const hasToken = !!diagnostics && diagnostics.lastTokenLength > 0;
+    const hasUnit = !!bridgeUnitId;
+    if (!serviceActive || !hasToken || !hasUnit) return "error";
+    if (!batteryOptIgnored) return "warning";
+    return "ok";
+  }, [serviceActive, diagnostics, bridgeUnitId, batteryOptIgnored]);
+
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
       <WebView
@@ -1628,32 +1642,110 @@ export default function Index() {
         </View>
       </Modal>
 
-      {/* Ingest diagnose knop */}
+      {/* ── Productie-statusknop ─────────────────────────────────────── */}
       <TouchableOpacity
-        style={[styles.diagButton, { bottom: insets.bottom + 12, right: 160 }]}
-        onPress={() => setShowIngestDiag(true)}
-        activeOpacity={0.8}
+        style={[
+          styles.statusButton,
+          {
+            bottom: insets.bottom + 16,
+            backgroundColor:
+              statusLevel === "ok"
+                ? "#16a34a"
+                : statusLevel === "warning"
+                  ? "#d97706"
+                  : "#dc2626",
+          },
+        ]}
+        onPress={() => {
+          void refreshDiagnostics();
+          void isBatteryOptIgnoredNative().then((ok) =>
+            setBatteryOptIgnored(ok),
+          );
+          void Location.getBackgroundPermissionsAsync().then((p) =>
+            setBgPermStatus(p.status === "granted" ? "GRANTED" : "DENIED"),
+          );
+          setShowStatusModal(true);
+        }}
+        activeOpacity={0.75}
       >
-        <Text style={styles.diagButtonText}>LOG</Text>
+        <Text style={styles.statusButtonDot}>●</Text>
       </TouchableOpacity>
 
-      {/* Unit linking diagnose knop */}
-      <TouchableOpacity
-        style={[styles.diagButton, { bottom: insets.bottom + 12, right: 80 }]}
-        onPress={() => setShowUnitDiag(true)}
-        activeOpacity={0.8}
+      {/* ── Productie status modal ───────────────────────────────────── */}
+      <Modal
+        visible={showStatusModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowStatusModal(false)}
       >
-        <Text style={styles.diagButtonText}>UNIT</Text>
-      </TouchableOpacity>
+        <View style={styles.statusModalOverlay}>
+          <View
+            style={[
+              styles.statusModalCard,
+              { paddingBottom: insets.bottom + 20 },
+            ]}
+          >
+            <View style={styles.statusModalHeader}>
+              <Text style={styles.statusModalTitle}>Status CMDS</Text>
+              <TouchableOpacity
+                onPress={() => setShowStatusModal(false)}
+                style={styles.statusModalClose}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.statusModalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
 
-      {/* GPS diagnose knop */}
-      <TouchableOpacity
-        style={[styles.diagButton, { bottom: insets.bottom + 12 }]}
-        onPress={() => setShowDiagnostics(true)}
-        activeOpacity={0.8}
-      >
-        <Text style={styles.diagButtonText}>GPS</Text>
-      </TouchableOpacity>
+            <StatusRow
+              label="GPS-service"
+              value={serviceActive ? "Actief" : "Gestopt"}
+              level={serviceActive ? "ok" : "error"}
+            />
+            <StatusRow
+              label="Aanmelden"
+              value={
+                diagnostics && diagnostics.lastTokenLength > 0
+                  ? "Ingelogd"
+                  : "Niet ingelogd"
+              }
+              level={
+                diagnostics && diagnostics.lastTokenLength > 0 ? "ok" : "error"
+              }
+            />
+            <StatusRow
+              label="Eenheid"
+              value={
+                bridgeCallSign
+                  ? bridgeCallSign
+                  : "Geen eenheid gekoppeld"
+              }
+              level={bridgeCallSign ? "ok" : "warning"}
+            />
+            <StatusRow
+              label="Achtergrond-GPS"
+              value={bgPermStatus === "GRANTED" ? "Ingeschakeld" : "Uitgeschakeld"}
+              level={bgPermStatus === "GRANTED" ? "ok" : "error"}
+            />
+            <StatusRow
+              label="Batterij-optimalisatie"
+              value={
+                Platform.OS !== "android"
+                  ? "Niet van toepassing"
+                  : batteryOptIgnored
+                    ? "Uitgeschakeld \u2713"
+                    : "Actief \u2014 CMDS kan stoppen"
+              }
+              level={
+                Platform.OS !== "android"
+                  ? "ok"
+                  : batteryOptIgnored
+                    ? "ok"
+                    : "error"
+              }
+            />
+          </View>
+        </View>
+      </Modal>
 
       {/* ── Ingest Diagnose modal ───────────────────────────────────── */}
       <Modal
@@ -2295,6 +2387,28 @@ function DiagRow({
   );
 }
 
+function StatusRow({
+  label,
+  value,
+  level,
+}: {
+  label: string;
+  value: string;
+  level: "ok" | "warning" | "error";
+}) {
+  const dotColor =
+    level === "ok" ? "#22c55e" : level === "warning" ? "#f59e0b" : "#ef4444";
+  return (
+    <View style={styles.statusRow}>
+      <Text style={[styles.statusRowDot, { color: dotColor }]}>●</Text>
+      <View style={styles.statusRowText}>
+        <Text style={styles.statusRowLabel}>{label}</Text>
+        <Text style={[styles.statusRowValue, { color: dotColor }]}>{value}</Text>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -2383,6 +2497,90 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
     letterSpacing: 1,
+  },
+  statusButton: {
+    position: "absolute",
+    right: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.35,
+    shadowRadius: 4,
+    elevation: 6,
+  },
+  statusButtonDot: {
+    color: "#ffffff",
+    fontSize: 14,
+    lineHeight: 16,
+  },
+  statusModalOverlay: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(0, 0, 0, 0.55)",
+  },
+  statusModalCard: {
+    backgroundColor: "#0f1f3d",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingTop: 20,
+    paddingHorizontal: 24,
+    borderTopWidth: 1,
+    borderTopColor: "#1e3a6e",
+  },
+  statusModalHeader: {
+    flexDirection: "row" as const,
+    justifyContent: "space-between" as const,
+    alignItems: "center" as const,
+    marginBottom: 20,
+  },
+  statusModalTitle: {
+    color: "#ffffff",
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  statusModalClose: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#1e3a6e",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statusModalCloseText: {
+    color: "#cbd5f5",
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  statusRow: {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "#1e3a6e",
+    gap: 14,
+  },
+  statusRowDot: {
+    fontSize: 18,
+    width: 22,
+    textAlign: "center" as const,
+  },
+  statusRowText: {
+    flex: 1,
+  },
+  statusRowLabel: {
+    color: "#94a3b8",
+    fontSize: 12,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  statusRowValue: {
+    fontSize: 15,
+    fontWeight: "600",
   },
   modalContainer: {
     flex: 1,
