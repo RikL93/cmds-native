@@ -1480,13 +1480,17 @@ export default function Index() {
   const linkedLabel = linkedStatusLabel(diagnostics);
 
   // Geaggregeerde status voor de statusknop kleur
+  // Rood (error):   service gestopt, geen token, geen unit, of achtergrond-GPS uitgeschakeld
+  // Oranje (warning): batterij-optimalisatie actief (niet kritiek maar aandacht nodig)
+  // Groen (ok):     alles OK — alle vijf condities zijn gezond
   const statusLevel = useMemo<"ok" | "warning" | "error">(() => {
     const hasToken = !!diagnostics && diagnostics.lastTokenLength > 0;
     const hasUnit = !!bridgeUnitId;
-    if (!serviceActive || !hasToken || !hasUnit) return "error";
-    if (!batteryOptIgnored) return "warning";
+    const bgGpsOk = bgPermStatus === "GRANTED";
+    if (!serviceActive || !hasToken || !hasUnit || !bgGpsOk) return "error";
+    if (Platform.OS === "android" && !batteryOptIgnored) return "warning";
     return "ok";
-  }, [serviceActive, diagnostics, bridgeUnitId, batteryOptIgnored]);
+  }, [serviceActive, diagnostics, bridgeUnitId, batteryOptIgnored, bgPermStatus]);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
