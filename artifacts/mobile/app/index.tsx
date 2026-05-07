@@ -1415,6 +1415,21 @@ export default function Index() {
     );
   }, []);
 
+  // Geaggregeerde status voor de statusknop kleur.
+  // BELANGRIJK: useMemo is een hook en moet VOOR alle vroege returns staan
+  // (Rules of Hooks) — anders crasht React zodra permissionState verandert.
+  // Rood (error):    service gestopt, geen token, geen unit, of achtergrond-GPS uit
+  // Oranje (warning): batterij-optimalisatie actief (Android-only)
+  // Groen (ok):      alle vijf condities gezond
+  const statusLevel = useMemo<"ok" | "warning" | "error">(() => {
+    const hasToken = !!diagnostics && diagnostics.lastTokenLength > 0;
+    const hasUnit = !!bridgeCallSign;
+    const bgGpsOk = bgPermStatus === "GRANTED";
+    if (!serviceActive || !hasToken || !hasUnit || !bgGpsOk) return "error";
+    if (Platform.OS === "android" && !batteryOptIgnored) return "warning";
+    return "ok";
+  }, [serviceActive, diagnostics, bridgeCallSign, batteryOptIgnored, bgPermStatus]);
+
   if (permissionState === "checking") {
     return (
       <View style={[styles.center, { paddingTop: insets.top }]}>
@@ -1478,19 +1493,6 @@ export default function Index() {
   }
 
   const linkedLabel = linkedStatusLabel(diagnostics);
-
-  // Geaggregeerde status voor de statusknop kleur
-  // Rood (error):   service gestopt, geen token, geen unit, of achtergrond-GPS uitgeschakeld
-  // Oranje (warning): batterij-optimalisatie actief (niet kritiek maar aandacht nodig)
-  // Groen (ok):     alles OK — alle vijf condities zijn gezond
-  const statusLevel = useMemo<"ok" | "warning" | "error">(() => {
-    const hasToken = !!diagnostics && diagnostics.lastTokenLength > 0;
-    const hasUnit = !!bridgeCallSign;
-    const bgGpsOk = bgPermStatus === "GRANTED";
-    if (!serviceActive || !hasToken || !hasUnit || !bgGpsOk) return "error";
-    if (Platform.OS === "android" && !batteryOptIgnored) return "warning";
-    return "ok";
-  }, [serviceActive, diagnostics, bridgeCallSign, batteryOptIgnored, bgPermStatus]);
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
