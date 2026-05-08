@@ -1034,6 +1034,18 @@ export default function Index() {
     [],
   );
 
+  const handleShouldStartLoadWithRequest = useCallback(
+    (request: { url: string }) => {
+      const { url } = request;
+      if (url.startsWith("http://") || url.startsWith("https://")) {
+        return true;
+      }
+      Linking.openURL(url).catch(() => undefined);
+      return false;
+    },
+    [],
+  );
+
   const handleWebViewMessage = useCallback((event: WebViewMessageEvent) => {
     try {
       const message = JSON.parse(event.nativeEvent.data);
@@ -1518,7 +1530,7 @@ export default function Index() {
           if (nativeEvent.progress >= 0.7) setHasLoadedOnce(true);
         }}
         onNavigationStateChange={handleNavigationStateChange}
-        onShouldStartLoadWithRequest={() => true}
+        onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
       />
 
       {!hasLoadedOnce && (
