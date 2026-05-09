@@ -1037,7 +1037,12 @@ export default function Index() {
   const handleShouldStartLoadWithRequest = useCallback(
     (request: { url: string }) => {
       const { url } = request;
-      if (url.startsWith("http://") || url.startsWith("https://")) {
+      if (
+        url.startsWith("https://cmdsevent.nl") ||
+        url.startsWith("http://cmdsevent.nl") ||
+        url.startsWith("about:") ||
+        url.startsWith("blob:")
+      ) {
         return true;
       }
       Linking.openURL(url).catch(() => undefined);
