@@ -17,6 +17,7 @@
       "supportsTablet": false,
       "bundleIdentifier": "nl.cmds.app",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSLocationWhenInUseUsageDescription": "CMDS gebruikt je locatie om diensten via de website aan te bieden.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "CMDS gebruikt je locatie ook op de achtergrond om GPS-gegevens te delen met cmdsevent.nl wanneer je bent ingelogd.",
         "NSLocationAlwaysUsageDescription": "CMDS gebruikt je locatie ook op de achtergrond om GPS-gegevens te delen met cmdsevent.nl wanneer je bent ingelogd.",
