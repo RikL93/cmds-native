@@ -59,7 +59,7 @@ import {
 } from "@/lib/ingestLog";
 import { BUILD_FINGERPRINT } from "@/lib/buildInfo";
 
-const TARGET_URL = "https://cmdsevent.nl";
+const TARGET_URL = "https://app.cmdsevent.nl";
 const SUPABASE_PROJECT_REF = "txauyjkivyzgxetmadkj";
 const FOREGROUND_LINKED_POLL_MS = 15_000;
 
@@ -1043,7 +1043,7 @@ export default function Index() {
       if (url.startsWith("http://") || url.startsWith("https://")) {
         try {
           const { hostname } = new URL(url);
-          if (hostname === "cmdsevent.nl") return true;
+          if (hostname === "app.cmdsevent.nl") return true;
         } catch {
           // Malformed URL — open externally
         }
