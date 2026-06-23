@@ -1368,12 +1368,35 @@ export default function Index() {
               if (newPerms["granted"] !== true) return;
             }
 
-            // Android notificatiekanaal aanmaken (IMPORTANCE_HIGH + custom geluid).
+            // Whitelist van geldige geluidsnamen — channel-sound is immutable
+            // na aanmaak, dus elke geluidsnaam krijgt een eigen kanaal.
+            const VALID_SOUNDS = [
+              "cmds_alert",
+              "cmds_siren",
+              "cmds_chime",
+              "cmds_radio",
+              "cmds_pager",
+            ] as const;
+            type SoundId = (typeof VALID_SOUNDS)[number];
+
+            const rawSound =
+              typeof message.sound === "string"
+                ? message.sound.replace(/\.wav$/i, "")
+                : "cmds_alert";
+            const soundId: SoundId = (
+              VALID_SOUNDS as readonly string[]
+            ).includes(rawSound)
+              ? (rawSound as SoundId)
+              : "cmds_alert";
+            const soundFile = `${soundId}.wav`;
+            const channelId = `incident_alert_${soundId}`;
+
+            // Android: maak per geluid een eigen channel aan (sound is immutable).
             if (Platform.OS === "android") {
-              await Notifications.setNotificationChannelAsync("incident-alerts", {
-                name: "Incident meldingen",
+              await Notifications.setNotificationChannelAsync(channelId, {
+                name: `Incident meldingen (${soundId})`,
                 importance: Notifications.AndroidImportance.HIGH,
-                sound: "cmds_alert.wav",
+                sound: soundFile,
                 vibrationPattern: [0, 250, 150, 250],
                 lockscreenVisibility:
                   Notifications.AndroidNotificationVisibility.PUBLIC,
@@ -1398,11 +1421,9 @@ export default function Index() {
               content: {
                 title,
                 body,
-                sound: "cmds_alert.wav",
+                sound: soundFile,
                 data: { incidentId, type: notifType },
-                ...(Platform.OS === "android" && {
-                  channelId: "incident-alerts",
-                }),
+                ...(Platform.OS === "android" && { channelId }),
               },
               trigger: null, // direct tonen
             });

@@ -78,7 +78,13 @@
       [
         "expo-notifications",
         {
-          "sounds": ["assets/sounds/cmds_alert.wav"]
+          "sounds": [
+            "assets/sounds/cmds_alert.wav",
+            "assets/sounds/cmds_siren.wav",
+            "assets/sounds/cmds_chime.wav",
+            "assets/sounds/cmds_radio.wav",
+            "assets/sounds/cmds_pager.wav"
+          ]
         }
       ]
     ],
