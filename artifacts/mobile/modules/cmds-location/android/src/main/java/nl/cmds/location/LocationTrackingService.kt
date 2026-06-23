@@ -350,6 +350,15 @@ class LocationTrackingService : Service() {
             .getIdentifier("ic_notification", "drawable", packageName)
             .takeIf { it != 0 } ?: android.R.drawable.ic_menu_mylocation
 
+        // Tik op de melding opent de app (brengt bestaande instantie naar voren).
+        val launchIntent = packageManager
+            .getLaunchIntentForPackage(packageName)
+            ?.apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP }
+        val pendingIntent = PendingIntent.getActivity(
+            this, 0, launchIntent ?: Intent(),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("CMDS \u2014 $callSign actief")
             .setContentText("Locatie wordt gedeeld met de meldkamer")
@@ -357,6 +366,7 @@ class LocationTrackingService : Service() {
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setContentIntent(pendingIntent)
             .build()
     }
 }
