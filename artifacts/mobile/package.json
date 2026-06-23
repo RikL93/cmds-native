@@ -59,6 +59,7 @@
     "cmds-location": "file:./modules/cmds-location",
     "expo-build-properties": "^1.0.10",
     "expo-intent-launcher": "^55.0.12",
+    "expo-notifications": "^56.0.18",
     "expo-task-manager": "^14.0.9",
     "react-native-webview": "^13.15.0"
   }

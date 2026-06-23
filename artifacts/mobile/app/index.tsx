@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
+import * as Notifications from "expo-notifications";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
@@ -205,6 +206,21 @@ const INJECTED_BRIDGE = `
           ts: new Date().toISOString(),
         });
       } catch(e) { return '{"error":"failed"}'; }
+    },
+
+    // Vraagt de native shell om een lokale push notificatie te tonen.
+    // Wordt aangeroepen door de webapp wanneer de app op de achtergrond staat.
+    showNotification: function(payload) {
+      try {
+        send({
+          type: 'show_notification',
+          title: payload.title || 'CMDS',
+          body: payload.body || '',
+          sound: payload.sound || 'cmds_alert.wav',
+          incidentId: payload.incidentId || null,
+          notifType: payload.type || null,
+        });
+      } catch(e) {}
     },
 
     // Haalt de huidige Supabase-sessie op vanuit de native AsyncStorage.
@@ -1334,10 +1350,97 @@ export default function Index() {
             );
           })();
         }
+      } else if (message.type === "show_notification") {
+        void (async () => {
+          try {
+            // Vraag rechten aan als die er nog niet zijn (Android 13+ vereist dit).
+            // Cast naar Record omdat expo-notifications v56 PermissionResponse.granted
+            // niet via TypeScript exposed — runtime-waarde is wel aanwezig.
+            const perms = (await Notifications.getPermissionsAsync()) as Record<
+              string,
+              unknown
+            >;
+            if (perms["granted"] !== true) {
+              const newPerms = (await Notifications.requestPermissionsAsync()) as Record<
+                string,
+                unknown
+              >;
+              if (newPerms["granted"] !== true) return;
+            }
+
+            // Android notificatiekanaal aanmaken (IMPORTANCE_HIGH + custom geluid).
+            if (Platform.OS === "android") {
+              await Notifications.setNotificationChannelAsync("incident-alerts", {
+                name: "Incident meldingen",
+                importance: Notifications.AndroidImportance.HIGH,
+                sound: "cmds_alert.wav",
+                vibrationPattern: [0, 250, 150, 250],
+                lockscreenVisibility:
+                  Notifications.AndroidNotificationVisibility.PUBLIC,
+                bypassDnd: true,
+              });
+            }
+
+            const title =
+              typeof message.title === "string" ? message.title : "CMDS";
+            const body =
+              typeof message.body === "string" ? message.body : "";
+            const incidentId =
+              typeof message.incidentId === "string"
+                ? message.incidentId
+                : null;
+            const notifType =
+              typeof message.notifType === "string"
+                ? message.notifType
+                : "unit-coupled";
+
+            await Notifications.scheduleNotificationAsync({
+              content: {
+                title,
+                body,
+                sound: "cmds_alert.wav",
+                data: { incidentId, type: notifType },
+                ...(Platform.OS === "android" && {
+                  channelId: "incident-alerts",
+                }),
+              },
+              trigger: null, // direct tonen
+            });
+
+            void logIngest("bridge_event", {
+              bridgeEvent: "showNotification",
+              source: notifType ?? undefined,
+              unitId: incidentId,
+            });
+          } catch {
+            // Notificatie mislukt — stilletjes negeren.
+          }
+        })();
       }
     } catch {
       // Ignore malformed messages.
     }
+  }, []);
+
+  // Notificatie tap-handler: bij tikken op een melding stuurt de native
+  // shell een CustomEvent terug naar de WebView zodat de webapp kan
+  // navigeren naar de juiste pagina.
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        const data = response.notification.request.content.data as {
+          incidentId?: string;
+          type?: string;
+        } | null;
+        const incidentId = data?.incidentId ?? "";
+        const type = data?.type ?? "unit-coupled";
+        const safeDetail = JSON.stringify({ incidentId, type });
+        webViewRef.current?.injectJavaScript(
+          `window.dispatchEvent(new CustomEvent('cmds-native-notification-tap',{detail:${safeDetail}}));true;`,
+        );
+      },
+    );
+    return () => subscription.remove();
   }, []);
 
   const openSettings = useCallback(() => {

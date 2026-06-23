@@ -1,0 +1,88 @@
+Je werkt in een Replit-omgeving aan de CMDS Capacitor-native app. De broncode staat in dit Repl en is gebaseerd op een Lovable-project.
+
+Voer de volgende stappen uit om de laatste wijzigingen op te halen, te verifiëren en de native Android-build te laten slagen. Fix zelf eventuele compileerfouten of ontbrekende bestanden, maar wijzig alleen wat nodig is.
+
+STAP 1 — NIEUWSTE CODE OPHALEN
+- Voer uit: git pull origin main
+- Laat zien welke bestanden zijn geüpdatet.
+
+STAP 2 — DEPENDENCIES UPDATEN
+- Voer uit: npm install
+- Controleer dat deze packages in package.json staan:
+  * @capacitor/core (^8.3.1)
+  * @capacitor/android (^8.3.1)
+  * @capacitor/ios (^8.3.1)
+  * @capacitor/local-notifications (^8.0.2)
+  * @capacitor/geolocation (^8.2.0)
+  * @capacitor-community/background-geolocation (^1.2.26)
+- Installeer ontbrekende packages.
+
+STAP 3 — TYPE-CHECK EN WEB-BUILD
+- Voer uit: npx tsc --noEmit
+- Fix TypeScript-fouten.
+- Voer uit: npm run build
+- Zorg dat de dist/-map wordt aangemaakt zonder fouten.
+
+STAP 4 — CAPACITOR SYNC
+- Voer uit: npx cap sync android
+- Voer uit (optioneel): npx cap sync ios
+- Rapporteer eventuele sync-waarschuwingen.
+
+STAP 5 — ANDROID MANIFEST PATCHEN
+- Voer uit: node scripts/patch-android-manifest.mjs
+- Controleer daarna in android/app/src/main/AndroidManifest.xml dat deze permissions aanwezig zijn:
+  * android.permission.ACCESS_FINE_LOCATION
+  * android.permission.ACCESS_COARSE_LOCATION
+  * android.permission.ACCESS_BACKGROUND_LOCATION
+  * android.permission.POST_NOTIFICATIONS
+  * android.permission.WAKE_LOCK
+  * android.permission.INTERNET
+  * android.permission.FOREGROUND_SERVICE
+  * android.permission.FOREGROUND_SERVICE_LOCATION
+- Controleer dat het BackgroundGeolocation-service-element android:foregroundServiceType="location" heeft.
+
+STAP 6 — MELDINGSGELUID IN NATIVE PROJECT ZETTEN
+- Kopieer het geluidsbestand:
+  mkdir -p android/app/src/main/res/raw
+  cp public/sounds/cmds-alert.wav android/app/src/main/res/raw/cmds_alert.wav
+- Controleer dat het bestand bestaat op: android/app/src/main/res/raw/cmds_alert.wav
+  (LET OP: underscore, geen koppelteken; naam moet cmds_alert.wav zijn.)
+
+STAP 7 — CAPACITOR CONFIGURATIE CHECK
+- Open capacitor.config.ts en controleer dat deze plugin-configuratie aanwezig is:
+  plugins: {
+    Geolocation: {
+      permissions: ['location', 'coarseLocation'],
+    },
+    LocalNotifications: {
+      smallIcon: 'ic_stat_icon_config_sample',
+      iconColor: '#1e3a5f',
+    },
+  }
+
+STAP 8 — VERIFIEER DE NOTIFICATIE-TRIGGER IN CODE
+- Open src/lib/nativeNotifications.ts en controleer:
+  * requestNotificationPermission() vraagt permissie via @capacitor/local-notifications.
+  * initIncidentAlertChannel() maakt een channel 'incident-alerts' aan met sound 'cmds_alert.wav', importance 5, visibility 1.
+  * notifyUnitCoupledToIncident() schedulet een notificatie met channelId 'incident-alerts', sound 'cmds_alert.wav', en extra { incidentId, type: 'unit-coupled' }.
+  * registerIncidentNotificationTapHandler() luistert naar 'localNotificationActionPerformed' en navigeert naar '/eenheid' als extra.type === 'unit-coupled'.
+- Open src/pages/UnitView.tsx en controleer dat notifyUnitCoupledToIncident() alleen wordt aangeroepen wanneer:
+  * isNative() true is,
+  * document.visibilityState !== 'visible' (dus app op achtergrond),
+  * eenheid aan een nieuw incident wordt gekoppeld (nextId !== prevId).
+- Controleer dat initIncidentAlertChannel() en registerIncidentNotificationTapHandler(navigate) worden aangeroepen bij het starten van de GPS-tracking in UnitView.
+- Verifieer dat registerIncidentNotificationTapHandler wordt doorgegeven de navigate-functie van react-router-dom (useNavigate()).
+
+STAP 9 — ANDROID DEBUG BUILD MAKEN
+- Voer uit:
+  cd android && ./gradlew assembleDebug
+- Als dat niet lukt vanwege ontbrekende JDK/Android SDK, probeer dan:
+  npx cap build android --keystorepath=debug
+- Rapporteer of de build slaagt en waar het APK-bestand staat (meestal android/app/build/outputs/apk/debug/app-debug.apk).
+
+STAP 10 — RAPPORTAGE
+Geef een bondig eindrapport met:
+- Succes/falen per stap
+- Foutmeldingen en hoe je ze hebt opgelost
+- Locatie van het gegenereerde APK-bestand (indien succesvol)
+- Eén concrete tip voor testen op een echt toestel: meldingsgeluid en kanaal zijn pas zichtbaar na de eerste keer dat de app een notificatie probeert te sturen; op Android 13+ moet de gebruiker POST_NOTIFICATIONS toestemming hebben gegeven.

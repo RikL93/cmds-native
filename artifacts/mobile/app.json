@@ -74,7 +74,13 @@
           "isAndroidForegroundServiceEnabled": true
         }
       ],
-      "./modules/cmds-location/app.plugin"
+      "./modules/cmds-location/app.plugin",
+      [
+        "expo-notifications",
+        {
+          "sounds": ["assets/sounds/cmds_alert.wav"]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
