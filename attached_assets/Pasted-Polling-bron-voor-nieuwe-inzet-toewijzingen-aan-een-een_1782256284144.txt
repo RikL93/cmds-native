@@ -1,0 +1,36 @@
+Polling-bron voor nieuwe inzet-toewijzingen aan een eenheid
+
+Gebruik de bestaande tabel public.units. Een eenheid is gekoppeld aan een incident via de kolom current_incident_id (uuid, nullable). Zodra de Command Post een incident aan deze unit koppelt, wordt deze kolom door de webapp gezet (en op NULL gezet bij ontkoppelen).
+
+Endpoint (PostgREST, REST-stijl Supabase):
+
+GET https://txauyjkivyzgxetmadkj.supabase.co/rest/v1/units
+    ?select=id,call_sign,current_incident_id,status,event_id,last_activity_at
+    &id=eq.<UNIT_ID>
+
+Headers:
+  apikey: <SUPABASE_ANON_KEY>            // publishable/anon key
+  Authorization: Bearer <ACCESS_TOKEN>   // unit-account JWT die je al hebt
+  Accept: application/json
+RLS staat reads toe voor het unit-account zelf, dus geen service-role nodig.
+
+Detectielogica (Kotlin, in de bestaande GPS-service):
+
+Houd in geheugen lastSeenIncidentId: String? bij (initieel = waarde bij service-start, niet null, anders trigger je een notificatie voor een al-bestaande koppeling).
+Poll elke 10–15 s (mag piggybacken op de bestaande GPS-tick).
+Lees current_incident_id uit de response (één rij).
+Trigger een notificatie als:
+lastSeenIncidentId == null && new != null, of
+lastSeenIncidentId != null && new != null && new != lastSeenIncidentId (re-assignment naar een ander incident).
+Update lastSeenIncidentId = new aan het einde van elke poll, óók als new == null (ontkoppeling — geen notificatie).
+Incident-details voor de notificatie-body (optioneel, alleen wanneer er een trigger is):
+
+GET /rest/v1/incidents
+    ?select=number,chief_complaint,location,priority
+    &id=eq.<current_incident_id>
+Belangrijk:
+
+Gebruik niet unit_status_events of unit_status_history voor deze trigger — die loggen statusovergangen, niet incident-koppelingen.
+Er bestaat geen unit_incidents tabel en geen dedicated edge function hiervoor; units.current_incident_id is de single source of truth.
+Geluid voor de notificatie staat al in de bestaande native preset-set (src/lib/nativeSoundPresets.ts / nativeAlertSound.ts); gebruik de gekozen preset-key uit SharedPreferences indien beschikbaar, anders default.
+Als het access token verloopt: refresh via Supabase auth (/auth/v1/token?grant_type=refresh_token) of laat de bestaande refresh-flow van de service dit afhandelen.

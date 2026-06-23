@@ -140,6 +140,7 @@ class LocationTrackingService : Service() {
         startHeartbeat()
         startInternalWatchdog()
         startAliveHeartbeat()
+        IncidentPoller.start(this, serviceScope)
 
         CmdsLocationEvents.emit(
             "onServiceStateChanged",
@@ -149,6 +150,7 @@ class LocationTrackingService : Service() {
     }
 
     override fun onDestroy() {
+        IncidentPoller.stop()
         aliveHeartbeatJob?.cancel()
         heartbeatJob?.cancel()
         internalWatchdogJob?.cancel()
