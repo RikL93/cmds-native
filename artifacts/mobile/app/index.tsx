@@ -1356,15 +1356,9 @@ export default function Index() {
             // Vraag rechten aan als die er nog niet zijn (Android 13+ vereist dit).
             // Cast naar Record omdat expo-notifications v56 PermissionResponse.granted
             // niet via TypeScript exposed — runtime-waarde is wel aanwezig.
-            const perms = (await Notifications.getPermissionsAsync()) as Record<
-              string,
-              unknown
-            >;
+            const perms = (await Notifications.getPermissionsAsync()) as unknown as Record<string, unknown>;
             if (perms["granted"] !== true) {
-              const newPerms = (await Notifications.requestPermissionsAsync()) as Record<
-                string,
-                unknown
-              >;
+              const newPerms = (await Notifications.requestPermissionsAsync()) as unknown as Record<string, unknown>;
               if (newPerms["granted"] !== true) return;
             }
 
