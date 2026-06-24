@@ -16,21 +16,27 @@ import okhttp3.Request
 import org.json.JSONArray
 
 /**
- * Pollt de Supabase units-tabel elke 15s op een gewijzigde current_incident_id.
+ * Pollt de Supabase units-tabel elke 3s op een gewijzigde current_incident_id.
  *
  * Draait volledig onafhankelijk van de WebView/JS-laag — in de serviceScope van
- * LocationTrackingService. Hierdoor werkt incident-notificatie ook als de app op
- * de achtergrond staat en de WebView-JS gepauzeerd is.
+ * LocationTrackingService. Dit is de ENIGE bron van incident-notificaties; de
+ * WebView JS-handler slaat de notificatie over en slaat alleen de geluidskeuze op.
  *
  * Detectielogica (conform CMDS-spec):
  *  - Eerste poll na service-start: sla baseline op, GEEN notificatie
  *    (voorkomt re-trigger voor al-bestaande koppeling).
  *  - Trigger bij: null → nieuw id  OF  oud id → nieuw id (re-assignment).
  *  - Ontkoppeling (any → null): update baseline, géén notificatie.
+ *
+ * Kanaalstrategie:
+ *  Android notification channels zijn immutable na aanmaak. Per geluidsnaam
+ *  wordt een apart kanaal aangemaakt ("cmds_incident_channel_<sound>"). Bij een
+ *  gewijzigde geluidskeuze wordt automatisch een nieuw kanaal aangemaakt bij de
+ *  volgende service-start.
  */
 object IncidentPoller {
 
-    const val CHANNEL_ID = "cmds_incident_channel"
+    private const val CHANNEL_PREFIX = "cmds_incident_channel"
     private const val NOTIF_ID = 4712
 
     private const val REST_BASE = "https://txauyjkivyzgxetmadkj.supabase.co/rest/v1"
@@ -39,15 +45,15 @@ object IncidentPoller {
     // Schildwacht-waarde: service net gestart, eerste poll initialiseert de baseline.
     private const val UNKNOWN = "__unknown__"
 
-    @Volatile
-    private var lastSeenIncidentId: String? = UNKNOWN
+    @Volatile private var lastSeenIncidentId: String? = UNKNOWN
+    @Volatile private var activeChannelId = "${CHANNEL_PREFIX}_cmds_alert"
 
     private var pollJob: Job? = null
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     fun start(context: Context, scope: CoroutineScope) {
-        createChannel(context)
+        activeChannelId = createChannel(context)
         pollJob?.cancel()
         lastSeenIncidentId = UNKNOWN
         pollJob = scope.launch {
@@ -69,7 +75,9 @@ object IncidentPoller {
         val unitId = LocationStore.getString("unit_id") ?: return
         val token  = SupabaseTokenManager.getValidToken() ?: return
 
-        val newIncidentId: String? = fetchCurrentIncidentId(unitId, token) ?: return
+        // Result<String?>: success(null)=geen incident, success("uuid")=incident, failure=netwerkverlies
+        val result = fetchCurrentIncidentId(unitId, token)
+        val newIncidentId = result.getOrElse { return } // netwerkverlies → overslaan
 
         val previous = lastSeenIncidentId
         lastSeenIncidentId = newIncidentId
@@ -89,34 +97,28 @@ object IncidentPoller {
 
     /**
      * Haalt current_incident_id op voor de huidige eenheid.
-     * Geeft null terug bij zowel "geen incident" (null kolom) als netwerkverlies —
-     * de aanroeper onderscheidt deze gevallen niet: bij null wordt de poll overgeslagen.
      *
-     * Gebruik Option<String?> patroon via een speciale sentinel om het verschil te
-     * maken, maar het CMDS-spec zegt: skip bij netwerkfout, dus null-bij-fout is OK.
+     * Retourneert:
+     *   Result.success(null)   — eenheid heeft geen actief incident
+     *   Result.success("uuid") — eenheid is gekoppeld aan dit incident
+     *   Result.failure(...)    — netwerkverlies of HTTP-fout → poll overslaan
      */
-    private suspend fun fetchCurrentIncidentId(unitId: String, token: String): String? {
-        // Gebruik een data-class zodat we null-waarden (geen incident) kunnen
-        // onderscheiden van een parse/netwerkfout (return null uit de functie).
-        data class Result(val incidentId: String?)
-
+    private suspend fun fetchCurrentIncidentId(unitId: String, token: String): Result<String?> {
         val url = "$REST_BASE/units?select=current_incident_id&id=eq.$unitId"
         val req = buildGet(url, token)
-
         return try {
             NetworkClient.http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val body = resp.body?.string() ?: return null
-                val arr  = JSONArray(body)
-                if (arr.length() == 0) return null
-                val row  = arr.getJSONObject(0)
-                // Retourneer Result om null-incident van netwerkfout te scheiden,
-                // maar hier genoeg: geef de waarde of null terug.
-                if (row.isNull("current_incident_id")) null
-                else row.getString("current_incident_id")
+                if (!resp.isSuccessful) return Result.failure(Exception("HTTP ${resp.code}"))
+                val body = resp.body?.string()
+                    ?: return Result.failure(Exception("leeg antwoord"))
+                val arr = JSONArray(body)
+                if (arr.length() == 0) return Result.failure(Exception("lege array"))
+                val row = arr.getJSONObject(0)
+                if (row.isNull("current_incident_id")) Result.success(null)
+                else Result.success(row.getString("current_incident_id"))
             }
-        } catch (_: Exception) {
-            null
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -129,18 +131,18 @@ object IncidentPoller {
     private suspend fun fetchIncidentDetails(incidentId: String, token: String): IncidentDetails {
         val url = "$REST_BASE/incidents?select=number,chief_complaint,location&id=eq.$incidentId"
         val req = buildGet(url, token)
-
         return try {
             NetworkClient.http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return IncidentDetails(null, null, null)
-                val body = resp.body?.string() ?: return IncidentDetails(null, null, null)
-                val arr  = JSONArray(body)
+                val body = resp.body?.string()
+                    ?: return IncidentDetails(null, null, null)
+                val arr = JSONArray(body)
                 if (arr.length() == 0) return IncidentDetails(null, null, null)
-                val row  = arr.getJSONObject(0)
+                val row = arr.getJSONObject(0)
                 IncidentDetails(
-                    number        = row.optString("number").takeIf        { it.isNotEmpty() },
-                    chiefComplaint= row.optString("chief_complaint").takeIf{ it.isNotEmpty() },
-                    location      = row.optString("location").takeIf      { it.isNotEmpty() },
+                    number         = row.optString("number").takeIf         { it.isNotEmpty() },
+                    chiefComplaint = row.optString("chief_complaint").takeIf { it.isNotEmpty() },
+                    location       = row.optString("location").takeIf       { it.isNotEmpty() },
                 )
             }
         } catch (_: Exception) {
@@ -160,7 +162,7 @@ object IncidentPoller {
     // ── Notificatie ───────────────────────────────────────────────────────────
 
     private fun showNotification(context: Context, details: IncidentDetails) {
-        val title = if (details.number != null) "Nieuwe inzet — ${details.number}"
+        val title = if (details.number != null) "Nieuwe inzet \u2014 ${details.number}"
                     else "Nieuwe inzet"
 
         val body = buildString {
@@ -183,7 +185,7 @@ object IncidentPoller {
             .getIdentifier("ic_notification", "drawable", context.packageName)
             .takeIf { it != 0 } ?: android.R.drawable.ic_menu_mylocation
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, activeChannelId)
             .setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(iconRes)
@@ -205,25 +207,23 @@ object IncidentPoller {
     // ── Notification channel ──────────────────────────────────────────────────
 
     /**
-     * Maakt een HIGH-importance kanaal met het geluid dat de gebruiker heeft gekozen
-     * (opgeslagen als "notification_sound" in LocationStore), of cmds_alert als fallback.
+     * Maakt een HIGH-importance kanaal aan voor de huidige geluidskeuze en geeft
+     * het kanaal-ID terug. Het kanaal-ID bevat de geluidsnaam als suffix zodat
+     * een gewijzigde keuze automatisch een nieuw kanaal aanmaakt (channels zijn
+     * immutable na aanmaak op Android 8+).
      *
-     * Android staat het geluid van een bestaand kanaal NIET toe te wijzigen. Daarom
-     * nemen we de geluid-sleutel op in het kanaal-ID: bij een andere keuze maakt de
-     * volgende service-start automatisch een nieuw kanaal aan.
-     *
-     * LET OP: dit object-level CHANNEL_ID is de stabiele ID die de notificatie gebruikt;
-     * het ECHTE kanaal-ID dat we aanmaken bevat de geluidsnaam als suffix.
-     * We registreren altijd ook het basis-ID als alias zodat de notificatie-builder
-     * het juiste kanaal vindt.
+     * Lees geluidskeuze uit LocationStore ("notification_sound"), val terug op
+     * cmds_alert. De WebView JS schrijft deze waarde via CmdsLocation.setNotificationSound().
      */
-    private fun createChannel(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-        // Bepaal geluid — lees voorkeur uit SharedPreferences, anders cmds_alert.
+    private fun createChannel(context: Context): String {
         val soundName = LocationStore.getString("notification_sound")
             ?.takeIf { it.isNotEmpty() } ?: "cmds_alert"
+        val channelId = "${CHANNEL_PREFIX}_$soundName"
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return channelId
+
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (nm.getNotificationChannel(channelId) != null) return channelId
 
         val soundUri = Uri.parse("android.resource://${context.packageName}/raw/$soundName")
 
@@ -232,19 +232,19 @@ object IncidentPoller {
             .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
             .build()
 
-        if (nm.getNotificationChannel(CHANNEL_ID) == null) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "CMDS Inzet-meldingen",
-                NotificationManager.IMPORTANCE_HIGH,
-            ).apply {
-                description = "Melding bij nieuwe incident-koppeling"
-                setSound(soundUri, audioAttr)
-                enableVibration(true)
-                vibrationPattern = longArrayOf(0, 400, 200, 400)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-            nm.createNotificationChannel(channel)
+        val channel = NotificationChannel(
+            channelId,
+            "CMDS Inzet-meldingen",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "Melding bij nieuwe incident-koppeling"
+            setSound(soundUri, audioAttr)
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 400, 200, 400)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
+        nm.createNotificationChannel(channel)
+
+        return channelId
     }
 }

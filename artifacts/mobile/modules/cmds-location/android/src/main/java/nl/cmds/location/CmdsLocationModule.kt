@@ -168,6 +168,15 @@ class CmdsLocationModule : Module() {
             LocationStore.getString("access_token")
         }
 
+        /**
+         * Slaat de geluidskeuze op in LocationStore zodat IncidentPoller het juiste
+         * notificatiekanaal aanmaakt bij de volgende service-start.
+         * Geldige waarden: cmds_alert, cmds_siren, cmds_chime, cmds_radio, cmds_pager.
+         */
+        AsyncFunction("setNotificationSound") { sound: String ->
+            LocationStore.putString("notification_sound", sound)
+        }
+
         AsyncFunction("requestBatteryOptimizationExemption") {
             val ctx = appContext.reactContext ?: return@AsyncFunction null
             val pm = ctx.getSystemService(android.content.Context.POWER_SERVICE) as PowerManager

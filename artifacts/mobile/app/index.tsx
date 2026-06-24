@@ -1354,16 +1354,19 @@ export default function Index() {
         void (async () => {
           try {
             // Vraag rechten aan als die er nog niet zijn (Android 13+ vereist dit).
+            // De Kotlin IncidentPoller toont de feitelijke notificatie; zonder
+            // POST_NOTIFICATIONS permission (Android 13+) werkt dat ook niet.
             // Cast naar Record omdat expo-notifications v56 PermissionResponse.granted
             // niet via TypeScript exposed — runtime-waarde is wel aanwezig.
             const perms = (await Notifications.getPermissionsAsync()) as unknown as Record<string, unknown>;
             if (perms["granted"] !== true) {
-              const newPerms = (await Notifications.requestPermissionsAsync()) as unknown as Record<string, unknown>;
-              if (newPerms["granted"] !== true) return;
+              await Notifications.requestPermissionsAsync();
             }
 
-            // Whitelist van geldige geluidsnamen — channel-sound is immutable
-            // na aanmaak, dus elke geluidsnaam krijgt een eigen kanaal.
+            // Valideer geluidsnaam en sla op in Kotlin LocationStore zodat
+            // IncidentPoller het juiste custom kanaal aanmaakt bij elke service-start.
+            // De notificatie zelf wordt door de Kotlin poller getoond (niet hier),
+            // om dubbele meldingen te voorkomen.
             const VALID_SOUNDS = [
               "cmds_alert",
               "cmds_siren",
@@ -1371,64 +1374,24 @@ export default function Index() {
               "cmds_radio",
               "cmds_pager",
             ] as const;
-            type SoundId = (typeof VALID_SOUNDS)[number];
 
             const rawSound =
               typeof message.sound === "string"
                 ? message.sound.replace(/\.wav$/i, "")
                 : "cmds_alert";
-            const soundId: SoundId = (
-              VALID_SOUNDS as readonly string[]
-            ).includes(rawSound)
-              ? (rawSound as SoundId)
+            const soundId = (VALID_SOUNDS as readonly string[]).includes(rawSound)
+              ? rawSound
               : "cmds_alert";
-            const soundFile = `${soundId}.wav`;
-            const channelId = `incident_alert_${soundId}`;
 
-            // Android: maak per geluid een eigen channel aan (sound is immutable).
-            if (Platform.OS === "android") {
-              await Notifications.setNotificationChannelAsync(channelId, {
-                name: `Incident meldingen (${soundId})`,
-                importance: Notifications.AndroidImportance.HIGH,
-                sound: soundFile,
-                vibrationPattern: [0, 250, 150, 250],
-                lockscreenVisibility:
-                  Notifications.AndroidNotificationVisibility.PUBLIC,
-                bypassDnd: true,
-              });
-            }
-
-            const title =
-              typeof message.title === "string" ? message.title : "CMDS";
-            const body =
-              typeof message.body === "string" ? message.body : "";
-            const incidentId =
-              typeof message.incidentId === "string"
-                ? message.incidentId
-                : null;
-            const notifType =
-              typeof message.notifType === "string"
-                ? message.notifType
-                : "unit-coupled";
-
-            await Notifications.scheduleNotificationAsync({
-              content: {
-                title,
-                body,
-                sound: soundFile,
-                data: { incidentId, type: notifType },
-                ...(Platform.OS === "android" && { channelId }),
-              },
-              trigger: null, // direct tonen
-            });
+            await CmdsLocation.setNotificationSound(soundId);
 
             void logIngest("bridge_event", {
               bridgeEvent: "showNotification",
-              source: notifType ?? undefined,
-              unitId: incidentId,
+              source: typeof message.notifType === "string" ? message.notifType : "unit-coupled",
+              unitId: typeof message.incidentId === "string" ? message.incidentId : null,
             });
           } catch {
-            // Notificatie mislukt — stilletjes negeren.
+            // Stilletjes negeren.
           }
         })();
       }
