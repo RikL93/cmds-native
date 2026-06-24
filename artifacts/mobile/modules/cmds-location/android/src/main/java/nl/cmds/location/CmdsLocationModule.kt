@@ -101,7 +101,13 @@ class CmdsLocationModule : Module() {
             // onDestroy() kan draaien voordat de regels eronder zijn uitgevoerd.
             // Als unit_id op dat moment nog aanwezig is, ziet onDestroy() het
             // als een onverwachte kill en plant hij een restart na 15s.
+            //
+            // Bewaar geluidskeuze: dit is een gebruikersvoorkeur, geen sessiegegeven.
+            // Clear() wist anders ook "notification_sound" waardoor IncidentPoller na
+            // herstart terugvalt op cmds_alert totdat de website opnieuw showNotification aanroept.
+            val savedSound = LocationStore.getString("notification_sound")
             LocationStore.clear()
+            savedSound?.let { LocationStore.putString("notification_sound", it) }
             SupabaseTokenManager.clearTokens()
             LocationPoster.clear()
             LocationWatchdogWorker.cancel(ctx)
