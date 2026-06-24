@@ -15,7 +15,7 @@
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "nl.cmds.app",
+      "bundleIdentifier": "nl.cmdsevent.app",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSLocationWhenInUseUsageDescription": "CMDS gebruikt je locatie om diensten via de website aan te bieden.",
@@ -28,7 +28,7 @@
       }
     },
     "android": {
-      "package": "nl.cmds.app",
+      "package": "nl.cmdsevent.app",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",

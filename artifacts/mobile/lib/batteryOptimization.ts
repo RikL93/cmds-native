@@ -34,7 +34,7 @@ export async function markOemInstructionsDone(): Promise<void> {
 }
 
 /**
- * Returns the Android package id for this build (e.g. "nl.cmds.app").
+ * Returns the Android package id for this build (e.g. "nl.cmdsevent.app").
  * Falls back to null on iOS or when unknown.
  */
 function getAndroidPackage(): string | null {
@@ -43,7 +43,7 @@ function getAndroidPackage(): string | null {
     Constants.expoConfig?.android?.package ??
     (Constants.manifest2 as { extra?: { expoClient?: { android?: { package?: string } } } } | null)
       ?.extra?.expoClient?.android?.package;
-  return fromExpo ?? "nl.cmds.app";
+  return fromExpo ?? "nl.cmdsevent.app";
 }
 
 /**
