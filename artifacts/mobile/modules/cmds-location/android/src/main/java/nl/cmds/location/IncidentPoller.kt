@@ -34,7 +34,7 @@ object IncidentPoller {
     private const val NOTIF_ID = 4712
 
     private const val REST_BASE = "https://txauyjkivyzgxetmadkj.supabase.co/rest/v1"
-    private const val POLL_INTERVAL_MS = 15_000L
+    private const val POLL_INTERVAL_MS = 3_000L
 
     // Schildwacht-waarde: service net gestart, eerste poll initialiseert de baseline.
     private const val UNKNOWN = "__unknown__"
