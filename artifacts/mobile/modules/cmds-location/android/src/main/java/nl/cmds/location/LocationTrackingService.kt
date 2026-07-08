@@ -352,12 +352,37 @@ class LocationTrackingService : Service() {
             .getIdentifier("ic_notification", "drawable", packageName)
             .takeIf { it != 0 } ?: android.R.drawable.ic_menu_mylocation
 
+        // Exacte kleuren van de webapp-knoppen zijn niet mogelijk op Android
+        // notificatie-actieknoppen (OS-beperking) — gebruik in plaats daarvan
+        // een grijs microfoon-icoon voor "Spraak" en een rood waarschuwings-
+        // icoon voor "URGENT" als visuele vervanging.
+        val voiceIconRes = R.drawable.ic_voice_request
+        val urgentIconRes = R.drawable.ic_voice_urgent
+
         // Tik op de melding opent de app (brengt bestaande instantie naar voren).
         val launchIntent = packageManager
             .getLaunchIntentForPackage(packageName)
             ?.apply { flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP }
         val pendingIntent = PendingIntent.getActivity(
             this, 0, launchIntent ?: Intent(),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        // Spraakaanvraag-knoppen: sturen een broadcast naar VoiceRequestReceiver
+        // zodat de aanvraag rechtstreeks native wordt verstuurd, zonder de app
+        // te openen. Teksten zijn identiek aan de webapp ("Spraak" / "URGENT").
+        val voicePendingIntent = PendingIntent.getBroadcast(
+            this,
+            5001,
+            Intent(this, VoiceRequestReceiver::class.java)
+                .setAction(VoiceRequestReceiver.ACTION_VOICE_REQUEST),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val urgentVoicePendingIntent = PendingIntent.getBroadcast(
+            this,
+            5002,
+            Intent(this, VoiceRequestReceiver::class.java)
+                .setAction(VoiceRequestReceiver.ACTION_URGENT_VOICE_REQUEST),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -369,6 +394,8 @@ class LocationTrackingService : Service() {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(pendingIntent)
+            .addAction(NotificationCompat.Action(voiceIconRes, "Spraak", voicePendingIntent))
+            .addAction(NotificationCompat.Action(urgentIconRes, "URGENT", urgentVoicePendingIntent))
             .build()
     }
 }

@@ -82,6 +82,15 @@ object IncidentPoller {
         val previous = lastSeenIncidentId
         lastSeenIncidentId = newIncidentId
 
+        // Cache current_incident_id native zodat de spraakaanvraag-knoppen in de
+        // notificatie (VoiceRequestReceiver) hem direct kunnen meesturen zonder
+        // een extra netwerk-roundtrip op het moment van indrukken.
+        if (newIncidentId != null) {
+            LocationStore.putString("current_incident_id", newIncidentId)
+        } else {
+            LocationStore.remove("current_incident_id")
+        }
+
         // Eerste poll: baseline vastleggen, geen notificatie.
         if (previous == UNKNOWN) return
 

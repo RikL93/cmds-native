@@ -29,6 +29,30 @@ module.exports = function withCmdsLocation(config) {
       });
     }
 
+    // Verwerkt de "Spraak" / "URGENT" actieknoppen in de GPS-notificatie
+    // zonder de app te openen (zie VoiceRequestReceiver.kt).
+    if (!app.receiver) app.receiver = [];
+    const receiverExists = app.receiver.some(
+      (r) => r.$?.["android:name"] === "nl.cmds.location.VoiceRequestReceiver"
+    );
+    if (!receiverExists) {
+      app.receiver.push({
+        $: {
+          "android:name": "nl.cmds.location.VoiceRequestReceiver",
+          "android:enabled": "true",
+          "android:exported": "false",
+        },
+        "intent-filter": [
+          {
+            action: [
+              { $: { "android:name": "nl.cmds.location.ACTION_VOICE_REQUEST" } },
+              { $: { "android:name": "nl.cmds.location.ACTION_URGENT_VOICE_REQUEST" } },
+            ],
+          },
+        ],
+      });
+    }
+
     if (!manifest.manifest["uses-permission"]) {
       manifest.manifest["uses-permission"] = [];
     }
