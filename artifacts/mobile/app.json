@@ -15,8 +15,9 @@
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "nl.cmds.app",
+      "bundleIdentifier": "nl.cmdsevent.app",
       "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false,
         "NSLocationWhenInUseUsageDescription": "CMDS gebruikt je locatie om diensten via de website aan te bieden.",
         "NSLocationAlwaysAndWhenInUseUsageDescription": "CMDS gebruikt je locatie ook op de achtergrond om GPS-gegevens te delen met cmdsevent.nl wanneer je bent ingelogd.",
         "NSLocationAlwaysUsageDescription": "CMDS gebruikt je locatie ook op de achtergrond om GPS-gegevens te delen met cmdsevent.nl wanneer je bent ingelogd.",
@@ -27,7 +28,7 @@
       }
     },
     "android": {
-      "package": "nl.cmds.app",
+      "package": "nl.cmdsevent.app",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
         "ACCESS_FINE_LOCATION",
@@ -73,7 +74,19 @@
           "isAndroidForegroundServiceEnabled": true
         }
       ],
-      "./modules/cmds-location/app.plugin"
+      "./modules/cmds-location/app.plugin",
+      [
+        "expo-notifications",
+        {
+          "sounds": [
+            "assets/sounds/cmds_alert.wav",
+            "assets/sounds/cmds_siren.wav",
+            "assets/sounds/cmds_chime.wav",
+            "assets/sounds/cmds_radio.wav",
+            "assets/sounds/cmds_pager.wav"
+          ]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

@@ -47,6 +47,7 @@ type NativeMod = {
   isBatteryOptimizationIgnored(): Promise<boolean>;
   openOemBatterySettings(): Promise<string | null>;
   getOemInfo(): Promise<OemInfo>;
+  setNotificationSound(sound: string): Promise<void>;
   addListener(eventName: string): void;
   removeListeners(count: number): void;
 };
@@ -127,6 +128,8 @@ export const CmdsLocation = {
       instructions: "",
     }),
 
+  setNotificationSound: (sound: string): Promise<void> =>
+    _mod?.setNotificationSound(sound) ?? Promise.resolve(),
   addListener: (
     eventName: string,
     listener: Listener

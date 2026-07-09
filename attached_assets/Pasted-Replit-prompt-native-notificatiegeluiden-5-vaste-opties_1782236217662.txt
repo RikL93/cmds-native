@@ -1,0 +1,78 @@
+Replit prompt — native notificatiegeluiden (5 vaste opties)
+
+Plak dit in Replit:
+
+---
+
+Context
+De webapp stuurt vanuit `window.CMDS_NATIVE.showNotification({ title, body, sound, incidentId, type })` een bestandsnaam mee in `sound`. De gebruiker kiest in de webapp uit 5 vaste geluiden. Die geluiden moeten in de native shell (Android + iOS) gebundeld zitten, want Android/iOS staan custom remote sounds niet toe.
+
+Wat moet er gebeuren
+
+Bundel exact deze 5 `.wav` bestanden in de native app — bestandsnamen MOETEN 1-op-1 kloppen:
+
+| Bestandsnaam | Omschrijving |
+|---|---|
+| `cmds_alert.wav` | Kort, scherp alarmsignaal (default) |
+| `cmds_siren.wav` | Korte sirene-toon |
+| `cmds_chime.wav` | Rustige bel-toon |
+| `cmds_radio.wav` | Mobilofoon-achtige piep |
+| `cmds_pager.wav` | Klassieke pager-toon |
+
+Eisen per bestand: mono of stereo WAV, 16-bit PCM, ≤ 30 sec, ≤ ~500 KB. Mag je zelf genereren of uit royalty-free library halen.
+
+Android
+
+1. Plaats de 5 bestanden in `android/app/src/main/res/raw/` (lowercase, alleen `a-z0-9_`).
+2. Maak per geluid een eigen `NotificationChannel` (channel-sound is na aanmaak immutable in Android, dus je kunt niet één channel hergebruiken). Channel-ids:
+   - `incident_alert_cmds_alert`
+   - `incident_alert_cmds_siren`
+   - `incident_alert_cmds_chime`
+   - `incident_alert_cmds_radio`
+   - `incident_alert_cmds_pager`
+3. Alle channels: `IMPORTANCE_HIGH`, vibratie aan, lockscreen visibility public, bypass DND optioneel, sound = `Uri.parse("android.resource://<pkg>/raw/<id>")` met `AudioAttributes` `USAGE_NOTIFICATION` + `CONTENT_TYPE_SONIFICATION`.
+4. Implementeer `window.CMDS_NATIVE.showNotification(payload)` (via je bestaande JS bridge):
+   - Strip `.wav` van `payload.sound` → `id`.
+   - Whitelist tegen de 5 ids; bij onbekend → fallback `cmds_alert`.
+   - Bouw notificatie op channel `incident_alert_<id>` met `NotificationManagerCompat`.
+   - Tap-intent opent de webview op `/eenheid` (singleTask) en geeft `incidentId` mee.
+
+iOS
+
+1. Voeg de 5 bestanden toe aan de Xcode-target als Bundle Resources (Copy Bundle Resources phase).
+2. Implementeer `showNotification` op `WKScriptMessageHandler`:
+   - Vraag eenmalig permissie via `UNUserNotificationCenter.requestAuthorization([.alert, .sound, .badge])`.
+   - Maak een `UNMutableNotificationContent`, zet `title`, `body`, `userInfo["incidentId"]`.
+   - `content.sound = UNNotificationSound(named: UNNotificationSoundName(payload.sound))` — bij onbekend bestand valt iOS automatisch terug op default.
+   - `UNNotificationRequest` met trigger `nil` (direct), `add` op center.
+3. Tap-handler (`userNotificationCenter(_:didReceive:)`) brengt webview naar voren en evalueert:
+   ```js
+   window.dispatchEvent(new CustomEvent('cmds-native-notification-tap', { detail: { incidentId, type: 'unit-coupled' } }))
+   ```
+   (Android idem via `webView.evaluateJavascript(...)`.)
+
+Bridge-contract (web → native)
+
+```ts
+window.CMDS_NATIVE.showNotification({
+  title: string,
+  body: string,
+  sound?: string,        // bv. "cmds_chime.wav" — altijd 1 van de 5
+  incidentId?: string,
+  type?: "unit-coupled"
+})
+```
+
+`window.CMDS_NATIVE.isNativeApp` moet `true` zijn, anders valt de webapp terug op Capacitor / web-audio.
+
+Verificatie
+
+1. Open de webapp in de native build, log in als org-admin, ga naar Systeem instellingen → Notificatiegeluiden → "Native push — nieuwe inzet" en kies elk van de 5 opties.
+2. Koppel telkens een eenheid aan een nieuw incident (vanaf desktop) en controleer dat:
+   - Het juiste geluid afspeelt, ook met scherm uit / app in achtergrond.
+   - Tap op de notificatie de app opent op `/eenheid`.
+3. Test fallback: stuur via een test-call een onbekende `sound` mee (`"foo.wav"`) en bevestig dat default `cmds_alert` (Android) / systeemdefault (iOS) speelt zonder crash.
+
+---
+
+Laat het weten als Replit specifieke Kotlin/Swift code wil voor de channel-setup — die kan ik er bij leveren.

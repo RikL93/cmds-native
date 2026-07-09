@@ -1,0 +1,1 @@
+- [Expo mobile app: entry point config](expo-mobile-entry-point.md) — production crash "main has not been registered" fix; do not reintroduce expo-router/entry as main.

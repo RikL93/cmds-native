@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Location from "expo-location";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import * as Notifications from "expo-notifications";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -59,7 +60,7 @@ import {
 } from "@/lib/ingestLog";
 import { BUILD_FINGERPRINT } from "@/lib/buildInfo";
 
-const TARGET_URL = "https://cmdsevent.nl";
+const TARGET_URL = "https://app.cmdsevent.nl";
 const SUPABASE_PROJECT_REF = "txauyjkivyzgxetmadkj";
 const FOREGROUND_LINKED_POLL_MS = 15_000;
 
@@ -207,6 +208,20 @@ const INJECTED_BRIDGE = `
       } catch(e) { return '{"error":"failed"}'; }
     },
 
+    // Vraagt de native shell om een lokale push notificatie te tonen.
+    // Wordt aangeroepen door de webapp wanneer de app op de achtergrond staat.
+    showNotification: function(payload) {
+      try {
+        send({
+          type: 'show_notification',
+          title: payload.title || 'CMDS',
+          body: payload.body || '',
+          sound: payload.sound || 'cmds_alert.wav',
+          incidentId: payload.incidentId || null,
+          notifType: payload.type || null,
+        });
+      } catch(e) {}
+    },
     // Haalt de huidige Supabase-sessie op vanuit de native AsyncStorage.
     // De webapp roept dit aan bij elke visibility/focus-change om er zeker
     // van te zijn dat de WebView Supabase-client hetzelfde (verse) token
@@ -346,6 +361,9 @@ export default function Index() {
   const [showIngestDiag, setShowIngestDiag] = useState(false);
   const [ingestLogEntries, setIngestLogEntries] = useState<IngestLogEntry[]>([]);
 
+  // Productie-statusknop state
+  const [showStatusModal, setShowStatusModal] = useState(false);
+  const [batteryOptIgnored, setBatteryOptIgnored] = useState(true);
   // Hard-gate: Android-only blokkerende modal die de app onbruikbaar maakt
   // tot de gebruiker batterijoptimalisatie écht heeft uitgezet (gemeten via
   // PowerManager.isIgnoringBatteryOptimizations). Geen "Later" knop.
@@ -778,6 +796,7 @@ export default function Index() {
     recheckInFlightRef.current = true;
     try {
       const ignored = await isBatteryOptIgnoredNative();
+      setBatteryOptIgnored(ignored);
       const shouldShowGate = !ignored && permissionState === "granted";
       // Alleen tonen wanneer permissions granted zijn én de battery-opt
       // vrijstelling ontbreekt; anders (initial state) niet flashen.
@@ -1025,6 +1044,26 @@ export default function Index() {
   const handleNavigationStateChange = useCallback(
     (navState: WebViewNavigation) => {
       setCanGoBack(navState.canGoBack);
+    },
+    [],
+  );
+
+  const handleShouldStartLoadWithRequest = useCallback(
+    (request: { url: string }) => {
+      const { url } = request;
+      if (url.startsWith("about:") || url.startsWith("blob:")) {
+        return true;
+      }
+      if (url.startsWith("http://") || url.startsWith("https://")) {
+        try {
+          const { hostname } = new URL(url);
+          if (hostname === "app.cmdsevent.nl") return true;
+        } catch {
+          // Malformed URL — open externally
+        }
+      }
+      Linking.openURL(url).catch(() => undefined);
+      return false;
     },
     [],
   );
@@ -1309,10 +1348,75 @@ export default function Index() {
             );
           })();
         }
+      } else if (message.type === "show_notification") {
+        void (async () => {
+          try {
+            // Vraag rechten aan als die er nog niet zijn (Android 13+ vereist dit).
+            // De Kotlin IncidentPoller toont de feitelijke notificatie; zonder
+            // POST_NOTIFICATIONS permission (Android 13+) werkt dat ook niet.
+            // Cast naar Record omdat expo-notifications v56 PermissionResponse.granted
+            // niet via TypeScript exposed — runtime-waarde is wel aanwezig.
+            const perms = (await Notifications.getPermissionsAsync()) as unknown as Record<string, unknown>;
+            if (perms["granted"] !== true) {
+              await Notifications.requestPermissionsAsync();
+            }
+
+            // Valideer geluidsnaam en sla op in Kotlin LocationStore zodat
+            // IncidentPoller het juiste custom kanaal aanmaakt bij elke service-start.
+            // De notificatie zelf wordt door de Kotlin poller getoond (niet hier),
+            // om dubbele meldingen te voorkomen.
+            const VALID_SOUNDS = [
+              "cmds_alert",
+              "cmds_siren",
+              "cmds_chime",
+              "cmds_radio",
+              "cmds_pager",
+            ] as const;
+
+            const rawSound =
+              typeof message.sound === "string"
+                ? message.sound.replace(/\.wav$/i, "")
+                : "cmds_alert";
+            const soundId = (VALID_SOUNDS as readonly string[]).includes(rawSound)
+              ? rawSound
+              : "cmds_alert";
+
+            await CmdsLocation.setNotificationSound(soundId);
+
+            void logIngest("bridge_event", {
+              bridgeEvent: "showNotification",
+              source: typeof message.notifType === "string" ? message.notifType : "unit-coupled",
+              unitId: typeof message.incidentId === "string" ? message.incidentId : null,
+            });
+          } catch {
+            // Stilletjes negeren.
+          }
+        })();
       }
     } catch {
       // Ignore malformed messages.
     }
+  }, []);
+
+  // Notificatie tap-handler: bij tikken op een melding stuurt de native
+  // shell een CustomEvent terug naar de WebView zodat de webapp kan
+  // navigeren naar de juiste pagina.
+  useEffect(() => {
+    const subscription = Notifications.addNotificationResponseReceivedListener(
+      (response) => {
+        const data = response.notification.request.content.data as {
+          incidentId?: string;
+          type?: string;
+        } | null;
+        const incidentId = data?.incidentId ?? "";
+        const type = data?.type ?? "unit-coupled";
+        const safeDetail = JSON.stringify({ incidentId, type });
+        webViewRef.current?.injectJavaScript(
+          `window.dispatchEvent(new CustomEvent('cmds-native-notification-tap',{detail:${safeDetail}}));true;`,
+        );
+      },
+    );
+    return () => subscription.remove();
   }, []);
 
   const openSettings = useCallback(() => {
@@ -1410,6 +1514,21 @@ export default function Index() {
     );
   }, []);
 
+  // Geaggregeerde status voor de statusknop kleur.
+  // BELANGRIJK: useMemo is een hook en moet VOOR alle vroege returns staan
+  // (Rules of Hooks) — anders crasht React zodra permissionState verandert.
+  // Rood (error):    service gestopt, geen token, geen unit, of achtergrond-GPS uit
+  // Oranje (warning): batterij-optimalisatie actief (Android-only)
+  // Groen (ok):      alle vijf condities gezond
+  const statusLevel = useMemo<"ok" | "warning" | "error">(() => {
+    const hasToken = !!diagnostics && diagnostics.lastTokenLength > 0;
+    const hasUnit = !!bridgeCallSign;
+    const bgGpsOk = bgPermStatus === "GRANTED";
+    if (!serviceActive || !hasToken || !hasUnit || !bgGpsOk) return "error";
+    if (Platform.OS === "android" && !batteryOptIgnored) return "warning";
+    return "ok";
+  }, [serviceActive, diagnostics, bridgeCallSign, batteryOptIgnored, bgPermStatus]);
+
   if (permissionState === "checking") {
     return (
       <View style={[styles.center, { paddingTop: insets.top }]}>
@@ -1498,7 +1617,7 @@ export default function Index() {
           if (nativeEvent.progress >= 0.7) setHasLoadedOnce(true);
         }}
         onNavigationStateChange={handleNavigationStateChange}
-        onShouldStartLoadWithRequest={() => true}
+        onShouldStartLoadWithRequest={handleShouldStartLoadWithRequest}
       />
 
       {!hasLoadedOnce && (
@@ -1652,8 +1771,217 @@ export default function Index() {
         onPress={() => setShowDiagnostics(true)}
         activeOpacity={0.8}
       >
-        <Text style={styles.diagButtonText}>GPS</Text>
+        <View
+          style={[
+            styles.gateContainer,
+            { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 },
+          ]}
+        >
+          <View style={styles.gateContent}>
+            <Text style={styles.gateIcon}>🚨</Text>
+            <Text style={styles.gateTitle}>
+              Batterijoptimalisatie blokkeert CMDS
+            </Text>
+            <Text style={styles.gateBody}>
+              CMDS moet uitgesloten zijn van batterijoptimalisatie. Anders stopt
+              Android de GPS-tracking zodra je scherm uit gaat — de meldkamer
+              ziet jouw eenheid dan vastzitten op één plek.
+            </Text>
+            <Text style={styles.gateBody}>
+              Tik op{" "}
+              <Text style={styles.gateBold}>Open instellingen</Text> en kies bij
+              de vraag <Text style={styles.gateBold}>Toestaan</Text>. CMDS
+              controleert daarna automatisch of het gelukt is.
+            </Text>
+            <Text style={styles.gateBodySmall}>
+              Lukt het niet? Sluit de app en probeer het opnieuw — je kunt CMDS
+              pas gebruiken nadat de vrijstelling actief is.
+            </Text>
+          </View>
+          <View style={styles.gateButtons}>
+            <TouchableOpacity
+              style={styles.gatePrimaryButton}
+              onPress={handleOpenBatterySettings}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gatePrimaryText}>Open instellingen</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.gateSecondaryButton}
+              onPress={handleExitApp}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gateSecondaryText}>Sluit app</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── OEM-vervolgstap modal (Samsung/Xiaomi/Huawei/etc) ──────── */}
+      <Modal
+        visible={showOemModal}
+        animationType="slide"
+        transparent={false}
+        onRequestClose={handleSkipOemModal}
+      >
+        <View
+          style={[
+            styles.gateContainer,
+            { paddingTop: insets.top + 24, paddingBottom: insets.bottom + 24 },
+          ]}
+        >
+          <View style={styles.gateContent}>
+            <Text style={styles.gateIcon}>⚙️</Text>
+            <Text style={styles.gateTitle}>
+              {oemInfo?.displayName ?? "OEM"} extra stap
+            </Text>
+            <Text style={styles.gateBody}>
+              Op {oemInfo?.displayName ?? "dit toestel"} is batterijoptimalisatie
+              uitschakelen NIET genoeg — er is een extra "killer-laag" die ook
+              uit moet. Anders blijft de GPS-service na ~10 minuten Doze alsnog
+              vastzitten.
+            </Text>
+            <Text style={styles.gateBodyInstructions}>
+              {oemInfo?.instructions ?? ""}
+            </Text>
+            <Text style={styles.gateBodySmall}>
+              Tik op de knop hieronder — we openen automatisch het juiste scherm
+              op jouw {oemInfo?.displayName ?? "toestel"}. Lukt dat niet, doe het
+              dan handmatig met bovenstaande instructies.
+            </Text>
+          </View>
+          <View style={styles.gateButtons}>
+            <TouchableOpacity
+              style={styles.gatePrimaryButton}
+              onPress={handleOpenOemSettings}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gatePrimaryText}>
+                Open {oemInfo?.displayName ?? "OEM"}-instellingen
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.gateConfirmButton}
+              onPress={handleConfirmOemDone}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gateConfirmText}>Ik heb het toegevoegd</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.gateSecondaryButton}
+              onPress={handleSkipOemModal}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.gateSecondaryText}>Sla over</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* ── Productie-statusknop ─────────────────────────────────────── */}
+      <TouchableOpacity
+        style={[
+          styles.statusButton,
+          {
+            bottom: insets.bottom + 16,
+            backgroundColor:
+              statusLevel === "ok"
+                ? "#16a34a"
+                : statusLevel === "warning"
+                  ? "#d97706"
+                  : "#dc2626",
+          },
+        ]}
+        onPress={() => {
+          void refreshDiagnostics();
+          void isBatteryOptIgnoredNative().then((ok) =>
+            setBatteryOptIgnored(ok),
+          );
+          void Location.getBackgroundPermissionsAsync().then((p) =>
+            setBgPermStatus(p.status === "granted" ? "GRANTED" : "DENIED"),
+          );
+          setShowStatusModal(true);
+        }}
+        activeOpacity={0.75}
+      >
+        <Text style={styles.statusButtonDot}>●</Text>
       </TouchableOpacity>
+
+      {/* ── Productie status modal ───────────────────────────────────── */}
+      <Modal
+        visible={showStatusModal}
+        animationType="slide"
+        transparent={true}
+        onRequestClose={() => setShowStatusModal(false)}
+      >
+        <View style={styles.statusModalOverlay}>
+          <View
+            style={[
+              styles.statusModalCard,
+              { paddingBottom: insets.bottom + 20 },
+            ]}
+          >
+            <View style={styles.statusModalHeader}>
+              <Text style={styles.statusModalTitle}>Status CMDS</Text>
+              <TouchableOpacity
+                onPress={() => setShowStatusModal(false)}
+                style={styles.statusModalClose}
+                activeOpacity={0.75}
+              >
+                <Text style={styles.statusModalCloseText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <StatusRow
+              label="GPS-service"
+              value={serviceActive ? "Actief" : "Gestopt"}
+              level={serviceActive ? "ok" : "error"}
+            />
+            <StatusRow
+              label="Aanmelden"
+              value={
+                diagnostics && diagnostics.lastTokenLength > 0
+                  ? "Ingelogd"
+                  : "Niet ingelogd"
+              }
+              level={
+                diagnostics && diagnostics.lastTokenLength > 0 ? "ok" : "error"
+              }
+            />
+            <StatusRow
+              label="Eenheid"
+              value={
+                bridgeCallSign
+                  ? bridgeCallSign
+                  : "Geen eenheid gekoppeld"
+              }
+              level={bridgeCallSign ? "ok" : "warning"}
+            />
+            <StatusRow
+              label="Achtergrond-GPS"
+              value={bgPermStatus === "GRANTED" ? "Ingeschakeld" : "Uitgeschakeld"}
+              level={bgPermStatus === "GRANTED" ? "ok" : "error"}
+            />
+            <StatusRow
+              label="Batterij-optimalisatie"
+              value={
+                Platform.OS !== "android"
+                  ? "Niet van toepassing"
+                  : batteryOptIgnored
+                    ? "Uitgeschakeld \u2713"
+                    : "Actief \u2014 CMDS kan stoppen"
+              }
+              level={
+                Platform.OS !== "android"
+                  ? "ok"
+                  : batteryOptIgnored
+                    ? "ok"
+                    : "error"
+              }
+            />
+          </View>
+        </View>
+      </Modal>
 
       {/* ── Ingest Diagnose modal ───────────────────────────────────── */}
       <Modal
@@ -2295,6 +2623,28 @@ function DiagRow({
   );
 }
 
+function StatusRow({
+  label,
+  value,
+  level,
+}: {
+  label: string;
+  value: string;
+  level: "ok" | "warning" | "error";
+}) {
+  const dotColor =
+    level === "ok" ? "#22c55e" : level === "warning" ? "#f59e0b" : "#ef4444";
+  return (
+    <View style={styles.statusRow}>
+      <Text style={[styles.statusRowDot, { color: dotColor }]}>●</Text>
+      <View style={styles.statusRowText}>
+        <Text style={styles.statusRowLabel}>{label}</Text>
+        <Text style={[styles.statusRowValue, { color: dotColor }]}>{value}</Text>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -2383,6 +2733,90 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "700",
     letterSpacing: 1,
+  },
+  statusButton: {
+    position: "absolute",
+    right: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.35,
+    shadowRadius: 4,
+    elevation: 6,
+  },
+  statusButtonDot: {
+    color: "#ffffff",
+    fontSize: 14,
+    lineHeight: 16,
+  },
+  statusModalOverlay: {
+    flex: 1,
+    justifyContent: "flex-end",
+    backgroundColor: "rgba(0, 0, 0, 0.55)",
+  },
+  statusModalCard: {
+    backgroundColor: "#0f1f3d",
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    paddingTop: 20,
+    paddingHorizontal: 24,
+    borderTopWidth: 1,
+    borderTopColor: "#1e3a6e",
+  },
+  statusModalHeader: {
+    flexDirection: "row" as const,
+    justifyContent: "space-between" as const,
+    alignItems: "center" as const,
+    marginBottom: 20,
+  },
+  statusModalTitle: {
+    color: "#ffffff",
+    fontSize: 18,
+    fontWeight: "700",
+  },
+  statusModalClose: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: "#1e3a6e",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  statusModalCloseText: {
+    color: "#cbd5f5",
+    fontSize: 15,
+    fontWeight: "600",
+  },
+  statusRow: {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    paddingVertical: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "#1e3a6e",
+    gap: 14,
+  },
+  statusRowDot: {
+    fontSize: 18,
+    width: 22,
+    textAlign: "center" as const,
+  },
+  statusRowText: {
+    flex: 1,
+  },
+  statusRowLabel: {
+    color: "#94a3b8",
+    fontSize: 12,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.5,
+    marginBottom: 2,
+  },
+  statusRowValue: {
+    fontSize: 15,
+    fontWeight: "600",
   },
   modalContainer: {
     flex: 1,

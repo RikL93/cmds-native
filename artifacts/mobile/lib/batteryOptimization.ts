@@ -34,7 +34,31 @@ export async function markOemInstructionsDone(): Promise<void> {
 }
 
 /**
- * Returns the Android package id for this build (e.g. "nl.cmds.app").
+ * Echte roundtrip-check via Android PowerManager.isIgnoringBatteryOptimizations.
+ * Dit is de bron-van-waarheid voor de hard-gate modal: alleen wanneer dit true
+ * teruggeeft mag de modal verdwijnen. Op iOS altijd true (niet van toepassing).
+ */
+export async function isBatteryOptIgnoredNative(): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+  try {
+    return await CmdsLocation.isBatteryOptimizationIgnored();
+  } catch {
+    return false;
+  }
+}
+
+export async function hasSeenOemInstructions(): Promise<boolean> {
+  if (Platform.OS !== "android") return true;
+  const val = await AsyncStorage.getItem(OEM_INSTRUCTIONS_DONE_KEY);
+  return val === "1";
+}
+
+export async function markOemInstructionsDone(): Promise<void> {
+  await AsyncStorage.setItem(OEM_INSTRUCTIONS_DONE_KEY, "1");
+}
+
+/**
+ * Returns the Android package id for this build (e.g. "nl.cmdsevent.app").
  * Falls back to null on iOS or when unknown.
  */
 function getAndroidPackage(): string | null {
@@ -43,7 +67,7 @@ function getAndroidPackage(): string | null {
     Constants.expoConfig?.android?.package ??
     (Constants.manifest2 as { extra?: { expoClient?: { android?: { package?: string } } } } | null)
       ?.extra?.expoClient?.android?.package;
-  return fromExpo ?? "nl.cmds.app";
+  return fromExpo ?? "nl.cmdsevent.app";
 }
 
 /**

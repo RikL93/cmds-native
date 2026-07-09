@@ -2,7 +2,7 @@
   "name": "@workspace/mobile",
   "version": "0.0.0",
   "private": true,
-  "main": "expo-router/entry",
+  "main": "./index.js",
   "scripts": {
     "dev": "EXPO_PACKAGER_PROXY_URL=https://$REPLIT_EXPO_DEV_DOMAIN EXPO_PUBLIC_DOMAIN=$REPLIT_DEV_DOMAIN EXPO_PUBLIC_REPL_ID=$REPL_ID REACT_NATIVE_PACKAGER_HOSTNAME=$REPLIT_DEV_DOMAIN pnpm exec expo start --localhost --port $PORT",
     "build": "node scripts/build.js",
@@ -34,7 +34,7 @@
     "expo-linear-gradient": "~15.0.8",
     "expo-linking": "~8.0.10",
     "expo-location": "~19.0.8",
-    "expo-router": "~6.0.17",
+    "expo-router": "~5.0.0",
     "expo-splash-screen": "~31.0.12",
     "expo-status-bar": "~3.0.9",
     "expo-symbols": "~1.0.8",
@@ -59,6 +59,7 @@
     "cmds-location": "file:./modules/cmds-location",
     "expo-build-properties": "^1.0.10",
     "expo-intent-launcher": "^55.0.12",
+    "expo-notifications": "^0.32.17",
     "expo-task-manager": "^14.0.9",
     "react-native-webview": "^13.15.0"
   }
