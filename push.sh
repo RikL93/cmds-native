@@ -13,8 +13,9 @@ if [ -z "$GITHUB_TOKEN" ]; then
   exit 1
 fi
 
-REMOTE="https://oauth2:${GITHUB_TOKEN}@github.com/RikL93/cmds-native.git"
-REPO_URL="https://github.com/RikL93/cmds-native.git"
+REMOTE="https://oauth2:${GITHUB_TOKEN}@github.com/RikL93/CMDS_platform.git"
+REPO_URL="https://github.com/RikL93/CMDS_platform.git"
+BRANCH="test"
 
 # Zet of update de github remote (robuuster dan remove+add)
 if git remote get-url github >/dev/null 2>&1; then
@@ -28,9 +29,9 @@ git config user.email "replit-agent@cmds.nl" 2>/dev/null || true
 git config user.name "CMDS Replit" 2>/dev/null || true
 
 echo ">>> GitHub synchroniseren..."
-git fetch github main --quiet 2>/dev/null || true
+git fetch github "$BRANCH" --quiet 2>/dev/null || true
 
-GITHUB_HEAD=$(git rev-parse github/main 2>/dev/null || echo "")
+GITHUB_HEAD=$(git rev-parse "github/${BRANCH}" 2>/dev/null || echo "")
 
 # Boom van de lokale HEAD (alle huidige projectbestanden)
 LOCAL_TREE=$(git rev-parse HEAD^{tree})
@@ -48,5 +49,5 @@ else
 fi
 
 echo ">>> Pushen naar GitHub..."
-git push github "${NEW_COMMIT}:refs/heads/main" --force --quiet
-echo ">>> Klaar! Code gepusht naar $REPO_URL (map 'expo/')"
+git push github "${NEW_COMMIT}:refs/heads/${BRANCH}" --force --quiet
+echo ">>> Klaar! Code gepusht naar $REPO_URL (branch '$BRANCH', map 'expo/')"
