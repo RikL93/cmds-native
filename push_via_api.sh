@@ -10,10 +10,10 @@ REPO="CMDS_platform"
 BRANCH="test"
 PREFIX="expo"
 API="https://api.github.com/repos/$OWNER/$REPO"
-AUTH="Authorization: Bearer $GITHUB_TOKEN"
+AUTH="Authorization: Bearer $GITHUB_PERSONAL_ACCESS_TOKEN"
 
-if [ -z "$GITHUB_TOKEN" ]; then
-  echo "ERROR: GITHUB_TOKEN secret is niet ingesteld."
+if [ -z "$GITHUB_PERSONAL_ACCESS_TOKEN" ]; then
+  echo "ERROR: GITHUB_PERSONAL_ACCESS_TOKEN secret is niet ingesteld."
   exit 1
 fi
 
@@ -40,11 +40,14 @@ while IFS= read -r FILE; do
   COUNT=$((COUNT+1))
   SHA=$(git ls-files -s -- "$FILE" | awk '{print $2}')
   MODE=$(git ls-files -s -- "$FILE" | awk '{print $1}')
-  CONTENT_B64=$(git cat-file blob "$SHA" | base64 -w0)
-  BLOB_RESP=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/blobs" --data-binary @<(python3 -c "
+  BLOB_BODY=$(mktemp)
+  git cat-file blob "$SHA" | base64 -w0 | python3 -c "
 import json,sys
-print(json.dumps({'content': sys.argv[1], 'encoding': 'base64'}))
-" "$CONTENT_B64"))
+content = sys.stdin.read()
+print(json.dumps({'content': content, 'encoding': 'base64'}))
+" > "$BLOB_BODY"
+  BLOB_RESP=$(curl -s -X POST -H "$AUTH" -H "Content-Type: application/json" "$API/git/blobs" --data-binary @"$BLOB_BODY")
+  rm -f "$BLOB_BODY"
   BLOB_SHA=$(echo "$BLOB_RESP" | python3 -c "import json,sys; d=json.load(sys.stdin); print(d.get('sha','') if isinstance(d,dict) else '')")
   if [ -z "$BLOB_SHA" ]; then
     echo "FOUT bij uploaden van $FILE: $BLOB_RESP"
