@@ -1,12 +1,11 @@
 #!/bin/sh
-# Pusht de huidige code naar GitHub zonder .github/workflows/ bestanden.
-# Dit omzeilt de GitHub-restrictie dat een token met alleen 'repo' scope
-# geen workflow-bestanden mag aanmaken of aanpassen.
+# Pusht de huidige code naar de map 'expo/' in de GitHub-repo, zonder de
+# rest van de repo-inhoud (buiten 'expo/') aan te raken.
 #
-# Werkwijze: maak een synthetische commit waarvan de boom identiek is aan
-# HEAD maar zonder .github/workflows/. Prent die commit direct boven op
-# de huidige GitHub-main — zo ziet GitHub geen workflow-wijziging en is de
-# 'workflow'-scope niet nodig.
+# Werkwijze: neem de boom van GitHub's huidige main, verwijder daarin het
+# bestaande 'expo'-entry (indien aanwezig), en voeg de volledige lokale
+# HEAD-boom toe als nieuwe 'expo'-map. Commit dat resultaat boven op
+# GitHub's huidige main en push.
 set -e
 
 if [ -z "$GITHUB_TOKEN" ]; then
@@ -33,28 +32,21 @@ git fetch github main --quiet 2>/dev/null || true
 
 GITHUB_HEAD=$(git rev-parse github/main 2>/dev/null || echo "")
 
-# Zet index tijdelijk naar HEAD (clean state)
-git read-tree HEAD
+# Boom van de lokale HEAD (alle huidige projectbestanden)
+LOCAL_TREE=$(git rev-parse HEAD^{tree})
 
-# Verwijder .github/workflows/ uit de index (niet uit de werkmap)
-git rm --cached -rq .github/workflows/ 2>/dev/null || true
-
-# Schrijf de schone boom (zonder workflow-bestanden)
-CLEAN_TREE=$(git write-tree)
-
-# Herstel de index naar HEAD zodat de werkmap onaangetast blijft
-git read-tree HEAD
-
-# Commit-boodschap van de huidige HEAD overnemen
-MSG=$(git log -1 --pretty=%B)
-
-# Maak een nieuwe commit boven op GitHub's huidige main
 if [ -n "$GITHUB_HEAD" ]; then
-  NEW_COMMIT=$(git commit-tree "$CLEAN_TREE" -p "$GITHUB_HEAD" -m "$MSG")
+  GITHUB_TREE=$(git rev-parse "${GITHUB_HEAD}^{tree}")
+  # Bouw de nieuwe root-boom: alle bestaande top-level entries van GitHub's
+  # main, behalve een eventueel bestaand 'expo'-entry, plus de lokale boom
+  # als nieuwe 'expo'-map.
+  NEW_TREE=$( (git ls-tree "$GITHUB_TREE" | grep -v -P '\texpo$'; printf '040000 tree %s\texpo\n' "$LOCAL_TREE") | git mktree )
+  NEW_COMMIT=$(git commit-tree "$NEW_TREE" -p "$GITHUB_HEAD" -m "Sync expo/ map vanuit Replit")
 else
-  NEW_COMMIT=$(git commit-tree "$CLEAN_TREE" -m "$MSG")
+  NEW_TREE=$(printf '040000 tree %s\texpo\n' "$LOCAL_TREE" | git mktree)
+  NEW_COMMIT=$(git commit-tree "$NEW_TREE" -m "Sync expo/ map vanuit Replit")
 fi
 
 echo ">>> Pushen naar GitHub..."
 git push github "${NEW_COMMIT}:refs/heads/main" --force --quiet
-echo ">>> Klaar! Code gepusht naar $REPO_URL"
+echo ">>> Klaar! Code gepusht naar $REPO_URL (map 'expo/')"
