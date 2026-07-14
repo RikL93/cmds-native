@@ -53,7 +53,9 @@ object IncidentPoller {
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     fun start(context: Context, scope: CoroutineScope) {
-        activeChannelId = createChannel(context)
+        // Kanaal alvast aanmaken zodat het klaarstaat; bij elke notificatie wordt
+        // het opnieuw bepaald zodat een gewijzigde geluidskeuze altijd wordt opgepikt.
+        createChannel(context)
         pollJob?.cancel()
         lastSeenIncidentId = UNKNOWN
         pollJob = scope.launch {
@@ -194,7 +196,10 @@ object IncidentPoller {
             .getIdentifier("ic_notification", "drawable", context.packageName)
             .takeIf { it != 0 } ?: android.R.drawable.ic_menu_mylocation
 
-        val notification = NotificationCompat.Builder(context, activeChannelId)
+        // Kanaal vers bepalen zodat een na service-start gewijzigde geluidskeuze
+        // (via setNotificationSound vanuit de WebView) altijd wordt opgepikt.
+        val channelId = createChannel(context)
+        val notification = NotificationCompat.Builder(context, channelId)
             .setContentTitle(title)
             .setContentText(body)
             .setSmallIcon(iconRes)

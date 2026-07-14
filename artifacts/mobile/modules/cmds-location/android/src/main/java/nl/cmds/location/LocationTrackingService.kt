@@ -337,8 +337,12 @@ class LocationTrackingService : Service() {
             val channel = NotificationChannel(
                 CHANNEL_ID,
                 "CMDS GPS Tracking",
-                NotificationManager.IMPORTANCE_LOW,
+                // IMPORTANCE_DEFAULT i.p.v. LOW: LOW verbergt actieknoppen ("Spraak"/"URGENT")
+                // op Samsung One UI zelfs in de uitgevouwen weergave. DEFAULT toont ze wel.
+                // Geluid wordt expliciet uitgeschakeld zodat de persistente GPS-melding stil blijft.
+                NotificationManager.IMPORTANCE_DEFAULT,
             ).apply {
+                setSound(null, null)
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
