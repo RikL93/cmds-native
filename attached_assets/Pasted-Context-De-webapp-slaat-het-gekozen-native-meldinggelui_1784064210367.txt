@@ -1,0 +1,89 @@
+Context
+De webapp slaat het gekozen native-meldinggeluid op in Supabase, in de tabel
+`settings`:
+
+  SELECT value
+  FROM settings
+  WHERE organization_id IS NULL
+    AND key = 'system_native_alert_sound'
+  LIMIT 1;
+
+`value` is een van deze 5 vaste ids (zonder extensie):
+
+  cmds_alert   (default / fallback)
+  cmds_siren
+  cmds_chime
+  cmds_radio
+  cmds_pager
+
+Deze ids komen 1-op-1 overeen met de .wav-bestanden die al in de native
+bundle zitten:
+  Android: android/app/src/main/res/raw/<id>.wav
+  iOS:     bundle resource <id>.wav
+
+Probleem
+De Kotlin background-service die polling doet op
+`units.current_incident_id` toont bij een nieuwe koppeling een notificatie
+met het DEFAULT Android-geluid. Er wordt nu NIET gekeken naar de door de
+'root'-gebruiker gekozen sound in de settings-tabel.
+
+Wat moet er gebeuren
+
+1. Bij het bouwen van de "unit-coupled" notificatie in de Kotlin service:
+   a. Doe éénmalig per poll-cyclus (of gecached voor ~60s) een GET naar:
+
+        GET https://txauyjkivyzgxetmadkj.supabase.co/rest/v1/settings
+            ?select=value
+            &organization_id=is.null
+            &key=eq.system_native_alert_sound
+
+      Headers:
+        apikey: <SUPABASE_ANON_KEY>
+        Authorization: Bearer <access_token van ingelogde user>
+        Accept: application/json
+
+      Response: [{ "value": "cmds_chime" }]  (of leeg -> gebruik 'cmds_alert')
+
+   b. Whitelist het resultaat tegen de 5 bekende ids. Bij onbekend of leeg
+      → fallback 'cmds_alert'.
+
+2. Gebruik dit id om het juiste NotificationChannel te kiezen (channels
+   zijn immutable qua sound, dus je moet per geluid een eigen channel-id
+   hebben — die channels heb je al aangemaakt voor de web-bridge flow):
+
+        incident_alert_cmds_alert
+        incident_alert_cmds_siren
+        incident_alert_cmds_chime
+        incident_alert_cmds_radio
+        incident_alert_cmds_pager
+
+   Sound-URI per channel:
+        Uri.parse("android.resource://<pkg>/raw/<id>")
+   met AudioAttributes USAGE_NOTIFICATION + CONTENT_TYPE_SONIFICATION.
+
+3. iOS-kant (voor als daar ook een native poller draait): zet
+   `content.sound = UNNotificationSound(named:
+       UNNotificationSoundName("<id>.wav"))`.
+   Bij onbekend bestand valt iOS automatisch terug op default.
+
+4. Cache het opgehaalde geluid-id in-memory (bv. 60s TTL) zodat je niet
+   elke poll-cyclus een extra request doet. Invalidateer de cache bij
+   `syncSupabaseToken`-event (nieuwe login/refresh) én bij app-resume
+   uit background.
+
+5. Log per notificatie duidelijk:
+     "unit-coupled notif shown, sound=<id>, channel=incident_alert_<id>"
+   zodat we in de logcat kunnen verifiëren dat de settings-waarde wordt
+   toegepast.
+
+Belangrijk
+- Gebruik NIET het default Android systeem-geluid als het settings-request
+  faalt of leeg is — val terug op bundle-geluid 'cmds_alert'.
+- Geen custom uploads / remote sounds; alleen de 5 gebundelde ids werken.
+- De settings-tabel heeft RLS die iedere ingelogde user leesrechten geeft
+  op rijen met organization_id IS NULL, dus geen service_role key nodig.
+
+Acceptatiecriterium
+Als root in de webapp het geluid op 'Chime' zet, en een dispatcher koppelt
+daarna een eenheid aan een nieuw incident, dan speelt de telefoon in de
+achtergrond `cmds_chime.wav` af — niet het Android default-geluid.
