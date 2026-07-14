@@ -9,6 +9,7 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import kotlinx.coroutines.*
@@ -19,8 +20,12 @@ import org.json.JSONArray
  * Pollt de Supabase units-tabel elke 3s op een gewijzigde current_incident_id.
  *
  * Draait volledig onafhankelijk van de WebView/JS-laag — in de serviceScope van
- * LocationTrackingService. Dit is de ENIGE bron van incident-notificaties; de
- * WebView JS-handler slaat de notificatie over en slaat alleen de geluidskeuze op.
+ * LocationTrackingService. Dit is de ENIGE bron van incident-notificaties.
+ *
+ * Geluidskeuze: wordt éénmalig per 60s direct uit de Supabase settings-tabel
+ * gelezen (key = 'system_native_alert_sound', organization_id IS NULL). Hierdoor
+ * werkt het juiste geluid ook op een verse installatie, zonder dat de WebView
+ * ooit een bridge-event hoeft te hebben verstuurd.
  *
  * Detectielogica (conform CMDS-spec):
  *  - Eerste poll na service-start: sla baseline op, GEEN notificatie
@@ -31,31 +36,39 @@ import org.json.JSONArray
  * Kanaalstrategie:
  *  Android notification channels zijn immutable na aanmaak. Per geluidsnaam
  *  wordt een apart kanaal aangemaakt ("cmds_incident_channel_<sound>"). Bij een
- *  gewijzigde geluidskeuze wordt automatisch een nieuw kanaal aangemaakt bij de
- *  volgende service-start.
+ *  gewijzigde geluidskeuze wordt automatisch een nieuw kanaal aangemaakt.
  */
 object IncidentPoller {
 
+    private const val TAG = "IncidentPoller"
     private const val CHANNEL_PREFIX = "cmds_incident_channel"
     private const val NOTIF_ID = 4712
 
     private const val REST_BASE = "https://txauyjkivyzgxetmadkj.supabase.co/rest/v1"
     private const val POLL_INTERVAL_MS = 3_000L
+    private const val SOUND_CACHE_TTL_MS = 60_000L
 
-    // Schildwacht-waarde: service net gestart, eerste poll initialiseert de baseline.
+    private val VALID_SOUNDS = setOf("cmds_alert", "cmds_siren", "cmds_chime", "cmds_radio", "cmds_pager")
+    private const val DEFAULT_SOUND = "cmds_alert"
+
     private const val UNKNOWN = "__unknown__"
 
     @Volatile private var lastSeenIncidentId: String? = UNKNOWN
-    @Volatile private var activeChannelId = "${CHANNEL_PREFIX}_cmds_alert"
+
+    // Sound cache: direct opgehaald uit Supabase settings, 60s TTL.
+    // Bij start() gereset zodat een nieuwe sessie altijd vers ophaalt.
+    @Volatile private var cachedSound: String = DEFAULT_SOUND
+    @Volatile private var soundCachedAt: Long = 0L
 
     private var pollJob: Job? = null
 
     // ── Lifecycle ─────────────────────────────────────────────────────────────
 
     fun start(context: Context, scope: CoroutineScope) {
-        // Kanaal alvast aanmaken zodat het klaarstaat; bij elke notificatie wordt
-        // het opnieuw bepaald zodat een gewijzigde geluidskeuze altijd wordt opgepikt.
-        createChannel(context)
+        // Cache resetten: elke service-start (= app-resume / nieuwe login) haalt
+        // de geluidskeuze opnieuw op uit Supabase.
+        soundCachedAt = 0L
+        createChannel(context, DEFAULT_SOUND)
         pollJob?.cancel()
         lastSeenIncidentId = UNKNOWN
         pollJob = scope.launch {
@@ -99,9 +112,49 @@ object IncidentPoller {
         // Nieuwe koppeling of re-assignment → notificatie.
         if (newIncidentId != null && newIncidentId != previous) {
             val details = fetchIncidentDetails(newIncidentId, token)
-            showNotification(context, details)
+            val soundId = getSound(token)
+            showNotification(context, details, soundId)
         }
         // Ontkoppeling (newIncidentId == null): baseline bijgewerkt, geen notificatie.
+    }
+
+    // ── Sound (gecached, 60s TTL) ─────────────────────────────────────────────
+
+    /**
+     * Geeft de huidige geluidskeuze terug uit de Supabase settings-tabel:
+     *   GET /settings?select=value&organization_id=is.null&key=eq.system_native_alert_sound
+     *
+     * Resultaat wordt 60s gecached om extra requests per poll-cyclus te vermijden.
+     * Bij netwerkverlies, lege respons of onbekende waarde: fallback 'cmds_alert'.
+     */
+    private suspend fun getSound(token: String): String {
+        val now = System.currentTimeMillis()
+        if (now - soundCachedAt < SOUND_CACHE_TTL_MS) return cachedSound
+
+        val fetched = fetchSoundSetting(token)
+        cachedSound = fetched
+        soundCachedAt = now
+        return fetched
+    }
+
+    private suspend fun fetchSoundSetting(token: String): String {
+        val url = "$REST_BASE/settings" +
+            "?select=value" +
+            "&organization_id=is.null" +
+            "&key=eq.system_native_alert_sound"
+        val req = buildGet(url, token)
+        return try {
+            NetworkClient.http.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return DEFAULT_SOUND
+                val body = resp.body?.string() ?: return DEFAULT_SOUND
+                val arr = JSONArray(body)
+                if (arr.length() == 0) return DEFAULT_SOUND
+                val value = arr.getJSONObject(0).optString("value", "").trim()
+                if (value in VALID_SOUNDS) value else DEFAULT_SOUND
+            }
+        } catch (_: Exception) {
+            DEFAULT_SOUND
+        }
     }
 
     // ── Supabase REST helpers ─────────────────────────────────────────────────
@@ -172,7 +225,7 @@ object IncidentPoller {
 
     // ── Notificatie ───────────────────────────────────────────────────────────
 
-    private fun showNotification(context: Context, details: IncidentDetails) {
+    private fun showNotification(context: Context, details: IncidentDetails, soundId: String) {
         val title = if (details.number != null) "Nieuwe inzet \u2014 ${details.number}"
                     else "Nieuwe inzet"
 
@@ -196,9 +249,10 @@ object IncidentPoller {
             .getIdentifier("ic_notification", "drawable", context.packageName)
             .takeIf { it != 0 } ?: android.R.drawable.ic_menu_mylocation
 
-        // Kanaal vers bepalen zodat een na service-start gewijzigde geluidskeuze
-        // (via setNotificationSound vanuit de WebView) altijd wordt opgepikt.
-        val channelId = createChannel(context)
+        val channelId = createChannel(context, soundId)
+
+        Log.i(TAG, "unit-coupled notif shown, sound=$soundId, channel=$channelId")
+
         val notification = NotificationCompat.Builder(context, channelId)
             .setContentTitle(title)
             .setContentText(body)
@@ -221,17 +275,11 @@ object IncidentPoller {
     // ── Notification channel ──────────────────────────────────────────────────
 
     /**
-     * Maakt een HIGH-importance kanaal aan voor de huidige geluidskeuze en geeft
-     * het kanaal-ID terug. Het kanaal-ID bevat de geluidsnaam als suffix zodat
-     * een gewijzigde keuze automatisch een nieuw kanaal aanmaakt (channels zijn
-     * immutable na aanmaak op Android 8+).
-     *
-     * Lees geluidskeuze uit LocationStore ("notification_sound"), val terug op
-     * cmds_alert. De WebView JS schrijft deze waarde via CmdsLocation.setNotificationSound().
+     * Maakt een HIGH-importance kanaal aan voor de opgegeven geluidsnaam en geeft
+     * het kanaal-ID terug. Per geluidsnaam een eigen kanaal zodat Android het geluid
+     * correct koppelt (channels zijn immutable qua sound na aanmaak op Android 8+).
      */
-    private fun createChannel(context: Context): String {
-        val soundName = LocationStore.getString("notification_sound")
-            ?.takeIf { it.isNotEmpty() } ?: "cmds_alert"
+    private fun createChannel(context: Context, soundName: String): String {
         val channelId = "${CHANNEL_PREFIX}_$soundName"
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return channelId
