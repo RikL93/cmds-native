@@ -1,0 +1,14 @@
+2026-07-14 23:56:51.436 15990-15990 JobInfo                 nl.cmdsevent.app                     W  Job 'nl.cmdsevent.app/expo.modules.taskManager.TaskJobService#0' has a deadline with no functional constraints. The deadline won't improve job execution latency. Consider removing the deadline.
+2026-07-14 23:56:51.444 15990-15990 TaskService             nl.cmdsevent.app                     I  Handling job with task name 'cmds-background-location-task' for app with scoping identifier 'nl.cmdsevent.app'.
+2026-07-14 23:56:51.445 15990-16014 ReactNativeJS           nl.cmdsevent.app                     I  [CMDS-GPS] background task fired (locations=2, error=none)
+2026-07-14 23:56:51.449 15990-16014 ReactNativeJS           nl.cmdsevent.app                     I  [CMDS-GPS] in-memory guard: al een post in-flight — skip (source=expo-bg)
+2026-07-14 23:56:51.449 15990-16014 ReactNativeJS           nl.cmdsevent.app                     I  [CMDS-GPS] in-memory guard: al een post in-flight — skip (source=expo-bg)
+2026-07-14 23:56:51.449 15990-16028 TaskService             nl.cmdsevent.app                     I  Finished task 'cmds-background-location-task' with eventId 'dc4078be-2b20-4e20-a5dd-dfa8a941eb6c'.
+2026-07-14 23:57:01.426 15990-15990 TaskService             nl.cmdsevent.app                     I  Handling intent with task name 'cmds-background-location-task' and app scoping identifier 'nl.cmdsevent.app'.
+2026-07-14 23:57:11.437 15990-15990 TaskService             nl.cmdsevent.app                     I  Handling intent with task name 'cmds-background-location-task' and app scoping identifier 'nl.cmdsevent.app'.
+2026-07-14 23:57:11.437 15990-15990 JobInfo                 nl.cmdsevent.app                     W  Job 'nl.cmdsevent.app/expo.modules.taskManager.TaskJobService#0' has a deadline with no functional constraints. The deadline won't improve job execution latency. Consider removing the deadline.
+2026-07-14 23:57:11.442 15990-15990 TaskService             nl.cmdsevent.app                     I  Handling job with task name 'cmds-background-location-task' for app with scoping identifier 'nl.cmdsevent.app'.
+2026-07-14 23:57:11.443 15990-16014 ReactNativeJS           nl.cmdsevent.app                     I  [CMDS-GPS] background task fired (locations=2, error=none)
+2026-07-14 23:57:11.449 15990-16014 ReactNativeJS           nl.cmdsevent.app                     I  [CMDS-GPS] in-memory guard: al een post in-flight — skip (source=expo-bg)
+2026-07-14 23:57:11.449 15990-16014 ReactNativeJS           nl.cmdsevent.app                     I  [CMDS-GPS] in-memory guard: al een post in-flight — skip (source=expo-bg)
+2026-07-14 23:57:11.450 15990-16028 TaskService             nl.cmdsevent.app                     I  Finished task 'cmds-background-location-task' with eventId '368a190d-f0c0-4f2a-8589-e6a8a076d939'.

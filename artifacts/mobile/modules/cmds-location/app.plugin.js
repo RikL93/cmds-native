@@ -53,6 +53,21 @@ module.exports = function withCmdsLocation(config) {
       });
     }
 
+    // AlarmManager-gebaseerde restart-watcher (elke 2 min, ook in Doze-mode).
+    // Vangt Samsung OEM-kills op waarbij onDestroy() nooit wordt aangeroepen.
+    const restartReceiverExists = app.receiver.some(
+      (r) => r.$?.["android:name"] === "nl.cmds.location.ServiceRestartReceiver"
+    );
+    if (!restartReceiverExists) {
+      app.receiver.push({
+        $: {
+          "android:name": "nl.cmds.location.ServiceRestartReceiver",
+          "android:enabled": "true",
+          "android:exported": "false",
+        },
+      });
+    }
+
     if (!manifest.manifest["uses-permission"]) {
       manifest.manifest["uses-permission"] = [];
     }

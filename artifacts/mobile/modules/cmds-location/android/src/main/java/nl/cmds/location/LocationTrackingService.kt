@@ -141,6 +141,9 @@ class LocationTrackingService : Service() {
         startInternalWatchdog()
         startAliveHeartbeat()
         IncidentPoller.start(this, serviceScope)
+        // AlarmManager-gebaseerde restart-check elke 2 minuten — werkt ook als
+        // onDestroy() nooit wordt aangeroepen (Samsung OEM-kill zonder lifecycle-call).
+        ServiceRestartReceiver.schedule(this)
 
         CmdsLocationEvents.emit(
             "onServiceStateChanged",
