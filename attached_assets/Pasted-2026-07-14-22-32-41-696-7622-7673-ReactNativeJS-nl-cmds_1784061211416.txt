@@ -1,0 +1,31 @@
+2026-07-14 22:32:41.696  7622-7673  ReactNativeJS           nl.cmdsevent.app                     I  Running "main"
+2026-07-14 22:32:41.699  7622-7673  ReactNativeJS           nl.cmdsevent.app                     E  { [Invariant Violation: "main" has not been registered. This can happen if:
+                                                                                                    * Metro (the local dev server) is run from the wrong folder. Check if Metro is running, stop it and restart it in the current project.
+                                                                                                    * A module failed to load due to an error and `AppRegistry.registerComponent` wasn't called.] name: 'Invariant Violation', framesToPop: 1 }
+2026-07-14 22:32:41.700  7622-7674  unknown:BridgelessReact nl.cmdsevent.app                     W  ReactHost{0}.handleHostException(message = "Invariant Violation: "main" has not been registered. This can happen if:
+                                                                                                    * Metro (the local dev server) is run from the wrong folder. Check if Metro is running, stop it and restart it in the current project.
+                                                                                                    * A module failed to load due to an error and `AppRegistry.registerComponent` wasn't called., stack:
+                                                                                                    invariant@1:124961
+                                                                                                    runApplication@1:401268
+                                                                                                    ")
+2026-07-14 22:32:41.701  7622-7674  AndroidRuntime          nl.cmdsevent.app                     E  FATAL EXCEPTION: mqt_v_native
+                                                                                                    Process: nl.cmdsevent.app, PID: 7622
+                                                                                                    com.facebook.react.common.JavascriptException: Invariant Violation: "main" has not been registered. This can happen if:
+                                                                                                    * Metro (the local dev server) is run from the wrong folder. Check if Metro is running, stop it and restart it in the current project.
+                                                                                                    * A module failed to load due to an error and `AppRegistry.registerComponent` wasn't called., stack:
+                                                                                                    invariant@1:124961
+                                                                                                    runApplication@1:401268
+                                                                                                    
+                                                                                                    	at com.facebook.react.modules.core.ExceptionsManagerModule.reportException(ExceptionsManagerModule.kt:52)
+                                                                                                    	at com.facebook.jni.NativeRunnable.run(Native Method)
+                                                                                                    	at android.os.Handler.handleCallback(Handler.java:1070)
+                                                                                                    	at android.os.Handler.dispatchMessage(Handler.java:125)
+                                                                                                    	at com.facebook.react.bridge.queue.MessageQueueThreadHandler.dispatchMessage(MessageQueueThreadHandler.kt:21)
+                                                                                                    	at android.os.Looper.dispatchMessage(Looper.java:358)
+                                                                                                    	at android.os.Looper.loopOnce(Looper.java:288)
+                                                                                                    	at android.os.Looper.loop(Looper.java:392)
+                                                                                                    	at com.facebook.react.bridge.queue.MessageQueueThreadImpl$Companion.startNewBackgroundThread$lambda$1(MessageQueueThreadImpl.kt:175)
+                                                                                                    	at com.facebook.react.bridge.queue.MessageQueueThreadImpl$Companion.$r8$lambda$ldnZnqelhYFctGaUKkOKYj5rxo4(MessageQueueThreadImpl.kt:0)
+                                                                                                    	at com.facebook.react.bridge.queue.MessageQueueThreadImpl$Companion$$ExternalSyntheticLambda0.run(D8$$SyntheticClass:0)
+                                                                                                    	at java.lang.Thread.run(Thread.java:1572)
+2026-07-14 22:32:41.710  7622-7674  Process                 nl.cmdsevent.app                     I  Sending signal. PID: 7622 SIG: 9
