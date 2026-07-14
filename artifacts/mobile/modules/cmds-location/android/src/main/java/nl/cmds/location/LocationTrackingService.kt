@@ -84,6 +84,7 @@ class LocationTrackingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val callSign = intent?.getStringExtra("callSign") ?: "Eenheid"
+        val source   = intent?.getStringExtra("source")   ?: "unknown"
 
         // Defensieve init — als de service door WorkManager / system-restart
         // gestart is voordat CmdsLocationModule.OnCreate liep, zorgen we dat
@@ -131,6 +132,16 @@ class LocationTrackingService : Service() {
             startForeground(NOTIF_ID, buildNotification(callSign))
         }
 
+        // ── Idempotentie-check (booster-poke pad) ────────────────────────────
+        // ServiceRestartReceiver roept startForegroundService() elke minuut aan.
+        // Als de coroutines al actief zijn, hangen we alleen de WakeLock op en
+        // keren terug — geen dubbele registratie van GPS-updates of heartbeats.
+        // "Al actief" = heartbeatJob loopt én wakeLock is al in bezit.
+        if (heartbeatJob?.isActive == true && wakeLock.isHeld) {
+            // Service draait al — booster-poke ontvangen, niets te doen.
+            return START_STICKY
+        }
+
         // Timeout van 4 uur: als de service crasht zonder onDestroy() (OOM-kill,
         // crash in coroutine) wordt de WakeLock automatisch vrijgegeven. Zo blijft
         // de CPU niet permanent wakker bij een onverwachte service-crash.
@@ -141,13 +152,13 @@ class LocationTrackingService : Service() {
         startInternalWatchdog()
         startAliveHeartbeat()
         IncidentPoller.start(this, serviceScope)
-        // AlarmManager-gebaseerde restart-check elke 2 minuten — werkt ook als
-        // onDestroy() nooit wordt aangeroepen (Samsung OEM-kill zonder lifecycle-call).
+        // AlarmManager-booster: poke de service elke minuut via startForegroundService().
+        // Als hij al draait → idempotent no-op hierboven. Als hij dood was → herstart.
         ServiceRestartReceiver.schedule(this)
 
         CmdsLocationEvents.emit(
             "onServiceStateChanged",
-            withDiagnostics(mapOf("running" to true, "source" to "onStartCommand")),
+            withDiagnostics(mapOf("running" to true, "source" to source)),
         )
         return START_STICKY
     }
