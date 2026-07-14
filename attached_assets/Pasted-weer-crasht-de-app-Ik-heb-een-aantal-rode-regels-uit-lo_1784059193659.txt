@@ -1,0 +1,58 @@
+weer crasht de app. Ik heb een aantal rode regels uit logcat gekopieerd;
+
+2026-07-14 21:53:36.172  3846-26720 pageboostd              pageboostd                           E  alp start : app nlcmdseventapp
+2026-07-14 21:53:36.173  3325-3325  HoneySpace.IconView     com.sec.android.app.launcher         I  start dim animation : CMDS
+2026-07-14 21:53:36.184  1761-1791  ActivityManager         system_server                        I  Start proc 26721:nl.cmdsevent.app/u0a543 for activelaunch {nl.cmdsevent.app/nl.cmdsevent.app.MainActivity}
+2026-07-14 21:53:36.190  3846-26720 pageboostd              pageboostd                           E  nlcmdseventapp, amt 26530988 scnt 2 fcnt 0
+2026-07-14 21:53:36.190  3846-26720 pageboostd              pageboostd                           E  nlcmdseventapp, amt 0 scnt 0 fcnt 0
+2026-07-14 21:53:36.190  3846-26720 pageboostd              pageboostd                           E  alp end : app nlcmdseventapp data_amount 26530988
+
+2026-07-14 21:53:38.676  1761-14372 HCPackageInfoUtils      system_server                        E  NameNotFoundException for nl.cmdsevent.app
+2026-07-14 21:53:38.677  1761-14372 HCPackageInfoUtils      system_server                        E  NameNotFoundException for nl.cmdsevent.app
+2026-07-14 21:53:38.677  1761-14372 HCPackageInfoUtils      system_server                        E  NameNotFoundException for nl.cmdsevent.app
+2026-07-14 21:53:38.677  1761-14372 HCPackageInfoUtils      system_server                        E  NameNotFoundException for nl.cmdsevent.app
+2026-07-14 21:53:38.679  1761-14372 HCPackageInfoUtils      system_server                        E  NameNotFoundException for nl.cmdsevent.app
+2026-07-14 21:53:38.679  1761-14372 HCPackageInfoUtils      system_server                        E  NameNotFoundException for nl.cmdsevent.app
+2026-07-14 21:53:38.679  1761-14372 HCPackageInfoUtils      system_server                        E  NameNotFoundException for nl.cmdsevent.app
+2026-07-14 21:53:38.679  1761-14372 HCPackageInfoUtils      system_server                        E  NameNotFoundException for nl.cmdsevent.app
+
+2026-07-14 21:53:38.772  3582-26909 PackageAddedReceiver    com.google.android.videos            E  com.google.android.libraries.mediahome.providers.video.broadcastreceivers.PackageAddedReceiver$1.doInBackground:64 Package not found nl.cmdsevent.app
+                                                                                                    android.content.pm.PackageManager$NameNotFoundException: nl.cmdsevent.app
+                                                                                                    	at android.app.ApplicationPackageManager.getPackageInfoAsUser(ApplicationPackageManager.java:330)
+                                                                                                    	at android.app.ApplicationPackageManager.getPackageInfo(ApplicationPackageManager.java:290)
+                                                                                                    	at android.app.ApplicationPackageManager.getPackageInfo(ApplicationPackageManager.java:284)
+                                                                                                    	at sls.doInBackground(PG:18)
+                                                                                                    	at android.os.AsyncTask$3.call(AsyncTask.java:396)
+                                                                                                    	at java.util.concurrent.FutureTask.run(FutureTask.java:328)
+                                                                                                    	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+                                                                                                    	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+                                                                                                    	at java.lang.Thread.run(Thread.java:1572)
+2026-07-14 21:53:38.777  1761-1761  AppSearchManagerService system_server                        I  Handling android.intent.action.PACKAGE_FULLY_REMOVED broadcast on package: nl.cmdsevent.app
+2026-07-14 21:53:38.783  6063-6528  DMASA[C]                com.sec.android.diagmonagent         E  [LOGWING][l]Failed to get App version : nl.cmdsevent.app
+
+2026-07-14 21:53:38.873 30623-26682 PhSharedDirectoryWriter com.google.android.gms.persistent    E  Failed to delete the CE shared dir for Android package: nl.cmdsevent.app. [CONTEXT service_id=51 ]
+                                                                                                    java.lang.IllegalStateException: Failed to delete directory
+                                                                                                    	at hklf.s(:com.google.android.gms@262532035@26.25.32 (260400-944114241):10)
+                                                                                                    	at fhks.a(:com.google.android.gms@262532035@26.25.32 (260400-944114241):87)
+                                                                                                    	at com.google.android.gms.phenotype.notification.PackagesChangedIntentOperation.onHandleIntent(:com.google.android.gms@262532035@26.25.32 (260400-944114241):105)
+                                                                                                    	at com.google.android.chimera.IntentOperation.onHandleIntent(:com.google.android.gms@262532035@26.25.32 (260400-944114241):1)
+                                                                                                    	at besd.onHandleIntent(:com.google.android.gms@262532035@26.25.32 (260400-944114241):88)
+                                                                                                    	at ablf.run(:com.google.android.gms@262532035@26.25.32 (260400-944114241):58)
+                                                                                                    	at able.run(:com.google.android.gms@262532035@26.25.32 (260400-944114241):132)
+                                                                                                    	at hign.run(:com.google.android.gms@262532035@26.25.32 (260400-944114241):23)
+                                                                                                    	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+                                                                                                    	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+                                                                                                    	at java.lang.Thread.run(Thread.java:1572)
+2026-07-14 21:53:38.873 30623-26682 PhSharedDirectoryWriter com.google.android.gms.persistent    E  Failed to delete the DE shared dir for Android package: nl.cmdsevent.app. [CONTEXT service_id=51 ]
+                                                                                                    java.lang.IllegalStateException: Failed to delete directory
+                                                                                                    	at hklf.s(:com.google.android.gms@262532035@26.25.32 (260400-944114241):10)
+                                                                                                    	at fhks.a(:com.google.android.gms@262532035@26.25.32 (260400-944114241):136)
+                                                                                                    	at com.google.android.gms.phenotype.notification.PackagesChangedIntentOperation.onHandleIntent(:com.google.android.gms@262532035@26.25.32 (260400-944114241):105)
+                                                                                                    	at com.google.android.chimera.IntentOperation.onHandleIntent(:com.google.android.gms@262532035@26.25.32 (260400-944114241):1)
+                                                                                                    	at besd.onHandleIntent(:com.google.android.gms@262532035@26.25.32 (260400-944114241):88)
+                                                                                                    	at ablf.run(:com.google.android.gms@262532035@26.25.32 (260400-944114241):58)
+                                                                                                    	at able.run(:com.google.android.gms@262532035@26.25.32 (260400-944114241):132)
+                                                                                                    	at hign.run(:com.google.android.gms@262532035@26.25.32 (260400-944114241):23)
+                                                                                                    	at java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1100)
+                                                                                                    	at java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:624)
+                                                                                                    	at java.lang.Thread.run(Thread.java:1572)
