@@ -792,6 +792,11 @@ export default function Index() {
   // triggeren met conflicterende state-updates → modal flikkert open/dicht.
   const recheckInFlightRef = useRef(false);
 
+  // AUTO-POPUP GUARD: de battery-opt systeempopup wordt één keer per sessie
+  // automatisch getoond (net als locatiepermissie). Na die eerste auto-trigger
+  // valt de flow terug op de gate-modal met "Open instellingen"-knop.
+  const hasAutoShownBatteryDialogRef = useRef(false);
+
   const recheckBatteryGate = useCallback(async () => {
     if (Platform.OS !== "android") return;
     if (recheckInFlightRef.current) return; // skip — vorige recheck nog bezig
@@ -800,6 +805,25 @@ export default function Index() {
       const ignored = await isBatteryOptIgnoredNative();
       setBatteryOptIgnored(ignored);
       const shouldShowGate = !ignored && permissionState === "granted";
+      // Automatische systeempopup: toon de Android "Toestaan/Weigeren"-dialog
+      // direct, zonder dat de gebruiker eerst op een knop hoeft te tikken.
+      // Werkt identiek aan de locatiepermissie-popup. Ref-guard voorkomt een
+      // infinite loop (appActive wijzigt als de dialog opent → recheckBatteryGate
+      // zou anders opnieuw de dialog openen zodra de gebruiker terugkomt).
+      if (shouldShowGate && !hasAutoShownBatteryDialogRef.current) {
+        hasAutoShownBatteryDialogRef.current = true;
+        // Vrijgeven vóór de await — anders blokkeert de in-flight guard de
+        // recheck die na terugkeer uit de popup direct moet draaien.
+        recheckInFlightRef.current = false;
+        await requestIgnoreBatteryOptimizations();
+        // Hercheck direct na de popup zodat de gate verdwijnt als Toestaan
+        // gekozen werd, of juist zichtbaar blijft als Weigeren gekozen werd.
+        const ignoredAfter = await isBatteryOptIgnoredNative();
+        setBatteryOptIgnored(ignoredAfter);
+        setShowBatteryGate(!ignoredAfter && permissionState === "granted");
+        recheckInFlightRef.current = true; // herstel guard voor finally-block
+        return;
+      }
       // Alleen tonen wanneer permissions granted zijn én de battery-opt
       // vrijstelling ontbreekt; anders (initial state) niet flashen.
       setShowBatteryGate(shouldShowGate);
