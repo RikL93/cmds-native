@@ -49,7 +49,10 @@ class LocationTrackingService : Service() {
 
     companion object {
         const val NOTIF_ID = 4711
-        const val CHANNEL_ID = "cmds_location_channel"
+        // v2: kanaal-ID gewijzigd zodat Android een nieuw kanaal aanmaakt met
+        // IMPORTANCE_DEFAULT. Het oude kanaal (cmds_location_channel) was gecached
+        // met IMPORTANCE_LOW waardoor actieknoppen (Spraak/URGENT) verborgen bleven.
+        const val CHANNEL_ID = "cmds_location_v2"
         // SharedPreferences sleutel voor de liveness-heartbeat.
         // isServiceRunning() in de module en worker leest deze sleutel in
         // plaats van de verouderde getRunningServices() API die op moderne
@@ -406,10 +409,10 @@ class LocationTrackingService : Service() {
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("CMDS \u2014 $callSign actief")
-            .setContentText("Locatie wordt gedeeld met de meldkamer")
+            .setContentText("Locatie actief \u2022 booster aan")
             .setSmallIcon(iconRes)
             .setOngoing(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(pendingIntent)
             .addAction(NotificationCompat.Action(voiceIconRes, "Spraak", voicePendingIntent))
