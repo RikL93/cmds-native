@@ -263,6 +263,11 @@ class LocationTrackingService : Service() {
             // Wacht 10s bij start zodat de eerste GPS-fix beschikbaar is
             delay(10_000L)
             while (isActive) {
+                // Her-post de notificatie elke 30s zodat die terugkeert nadat
+                // de gebruiker hem heeft weggeswiped (Android 13+ staat dit toe
+                // ondanks setOngoing=true — OS-level change, niet te blokkeren).
+                val cs = LocationStore.getString("call_sign") ?: "Eenheid"
+                startForeground(NOTIF_ID, buildNotification(cs))
                 postHeartbeat()
                 delay(HEARTBEAT_INTERVAL_MS)
             }
@@ -414,6 +419,15 @@ class LocationTrackingService : Service() {
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            // VISIBILITY_PUBLIC: toon volledige inhoud op vergrendelscherm
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            // FOREGROUND_SERVICE_IMMEDIATE: toon direct zonder 10s Android-vertraging (API 31+)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            // BigTextStyle KRITIEK: zonder een expliciete style markeert Samsung One UI de
+            // notificatie als "niet uitbreidbaar" — het expand-pijltje verschijnt niet en
+            // actieknoppen (Spraak/URGENT) blijven altijd verborgen, ook na lang tikken.
+            .setStyle(NotificationCompat.BigTextStyle()
+                .bigText("Locatie actief \u2022 booster aan"))
             .setContentIntent(pendingIntent)
             .addAction(NotificationCompat.Action(voiceIconRes, "Spraak", voicePendingIntent))
             .addAction(NotificationCompat.Action(urgentIconRes, "URGENT", urgentVoicePendingIntent))
