@@ -7,6 +7,7 @@ import android.content.pm.ServiceInfo
 import android.location.Location
 import android.os.*
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import androidx.work.*
 import com.google.android.gms.location.*
 import kotlinx.coroutines.*
@@ -263,11 +264,16 @@ class LocationTrackingService : Service() {
             // Wacht 10s bij start zodat de eerste GPS-fix beschikbaar is
             delay(10_000L)
             while (isActive) {
-                // Her-post de notificatie elke 30s zodat die terugkeert nadat
-                // de gebruiker hem heeft weggeswiped (Android 13+ staat dit toe
-                // ondanks setOngoing=true — OS-level change, niet te blokkeren).
+                // Her-post de notificatie via notify() zodat die terugkomt
+                // nadat de gebruiker hem heeft weggeswiped (Android 13/14).
+                // startForeground() updatet alleen de gebonden FGS-notificatie
+                // intern maar plaatst hem NIET terug in de notificatiebalk na
+                // dismiss. NotificationManagerCompat.notify() doet dat wel.
                 val cs = LocationStore.getString("call_sign") ?: "Eenheid"
-                startForeground(NOTIF_ID, buildNotification(cs))
+                val notif = buildNotification(cs)
+                startForeground(NOTIF_ID, notif)            // FGS-binding bijhouden
+                NotificationManagerCompat.from(this@LocationTrackingService)
+                    .notify(NOTIF_ID, notif)                // opnieuw in balk plaatsen
                 postHeartbeat()
                 delay(HEARTBEAT_INTERVAL_MS)
             }
@@ -413,21 +419,25 @@ class LocationTrackingService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("CMDS \u2014 $callSign actief")
-            .setContentText("Locatie actief \u2022 booster aan")
+            // Titel bewust anders dan de Expo-locatieservice ("CMDS — $callSign actief")
+            // zodat de gebruiker de twee notificaties in de Samsung-groep uit elkaar kan houden.
+            .setContentTitle("CMDS GPS \u25cf $callSign")
+            .setContentText("Locatie actief \u2022 Spraak / URGENT beschikbaar")
             .setSmallIcon(iconRes)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            // VISIBILITY_PUBLIC: toon volledige inhoud op vergrendelscherm
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            // FOREGROUND_SERVICE_IMMEDIATE: toon direct zonder 10s Android-vertraging (API 31+)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            // BigTextStyle KRITIEK: zonder een expliciete style markeert Samsung One UI de
-            // notificatie als "niet uitbreidbaar" — het expand-pijltje verschijnt niet en
-            // actieknoppen (Spraak/URGENT) blijven altijd verborgen, ook na lang tikken.
+            // BigTextStyle met een LANGERE tekst dan contentText: Samsung One UI toont het
+            // expand-pijltje alleen als er uitbreidbare inhoud is. Als bigText == contentText
+            // beschouwt Samsung de notificatie als "compact" en verbergt het pijltje en de knoppen.
             .setStyle(NotificationCompat.BigTextStyle()
-                .bigText("Locatie actief \u2022 booster aan"))
+                .setBigContentTitle("CMDS GPS \u25cf $callSign")
+                .bigText(
+                    "GPS-locatie actief en wordt doorgestuurd naar de meldkamer.\n" +
+                    "Tik op \u25bc om Spraak of URGENT te versturen."
+                ))
             .setContentIntent(pendingIntent)
             .addAction(NotificationCompat.Action(voiceIconRes, "Spraak", voicePendingIntent))
             .addAction(NotificationCompat.Action(urgentIconRes, "URGENT", urgentVoicePendingIntent))
