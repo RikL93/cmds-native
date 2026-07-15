@@ -41,9 +41,9 @@ object OemIntentHelper {
                 manufacturer = mf,
                 isRecognized = true,
                 displayName = "Samsung",
-                instructions = "Open Apparaatonderhoud → Batterij → Achtergrondgebruik. " +
-                    "Kies CMDS en zet \"Onbeperkt\" aan. Daarnaast: " +
-                    "Instellingen → Apps → CMDS → Batterij → schakel \"Slapende apps\" UIT.",
+                instructions = "Je ziet nu het scherm \"Nooit sluimerende apps\". " +
+                    "Tik op het +-icoon rechtsboven en kies CMDS uit de lijst. " +
+                    "CMDS wordt dan nooit meer door Samsung stopgezet.",
             )
             "xiaomi", "redmi", "poco" -> OemInfo(
                 manufacturer = mf,
@@ -110,10 +110,38 @@ object OemIntentHelper {
 
         when (mf) {
             "samsung" -> {
-                // Samsung "Device Care" → battery → app sleep settings
+                // One UI 6+ (Android 14): nieuw packagepad voor Device Care
+                intents.add(Intent().apply {
+                    component = ComponentName(
+                        "com.samsung.android.sm",
+                        "com.samsung.android.sm.battery.ui.SleepingAppsActivity",
+                    )
+                })
+                // One UI 3–5 (Android 11–13): lool-package, SleepingApps direct
                 intents.add(Intent().apply {
                     component = ComponentName(
                         "com.samsung.android.lool",
+                        "com.samsung.android.sm.battery.ui.SleepingAppsActivity",
+                    )
+                })
+                // One UI 3–5 fallback: BatteryBackgroundLimitActivity
+                intents.add(Intent().apply {
+                    component = ComponentName(
+                        "com.samsung.android.lool",
+                        "com.samsung.android.sm.battery.ui.usage.BatteryBackgroundLimitActivity",
+                    )
+                })
+                // Fallback: algemene Battery-pagina (gebruiker navigeert zelf naar "Nooit sluimerend")
+                intents.add(Intent().apply {
+                    component = ComponentName(
+                        "com.samsung.android.lool",
+                        "com.samsung.android.sm.ui.battery.BatteryActivity",
+                    )
+                })
+                // Oudste Samsung (pre-lool): sm-package
+                intents.add(Intent().apply {
+                    component = ComponentName(
+                        "com.samsung.android.sm",
                         "com.samsung.android.sm.ui.battery.BatteryActivity",
                     )
                 })

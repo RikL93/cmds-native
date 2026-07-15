@@ -860,6 +860,23 @@ export default function Index() {
     void recheckBatteryGate();
   }, [recheckBatteryGate, appActive]);
 
+  // AUTO-OPEN OEM: zodra de OEM-modal zichtbaar wordt voor Samsung openen we
+  // het "Nooit sluimerende apps"-scherm automatisch — zonder dat de gebruiker
+  // op een knop hoeft te tikken. De modal blijft op de achtergrond zichtbaar
+  // als instructie-overlay; de gebruiker ziet hem zodra hij terugkomt uit de
+  // Samsung-instellingen en kan dan "Ik heb het toegevoegd" tikken.
+  useEffect(() => {
+    if (!showOemModal) return;
+    if (Platform.OS !== "android") return;
+    if (oemInfo?.displayName !== "Samsung") return;
+    // Korte vertraging zodat de modal eerst volledig gerenderd is voordat
+    // Android de intent afvuurt (anders kan de transitie-animatie glitchen).
+    const t = setTimeout(() => {
+      void handleOpenOemSettings();
+    }, 600);
+    return () => clearTimeout(t);
+  }, [showOemModal, oemInfo, handleOpenOemSettings]);
+
   // BackHandler: wanneer de hard-gate open is mag de back-knop NIET de modal
   // sluiten. We onderscheppen hem en doen niets — de gebruiker moet via
   // "Open instellingen" óf "Sluit app" door.
@@ -1732,17 +1749,16 @@ export default function Index() {
             </Text>
             <Text style={styles.gateBody}>
               Op {oemInfo?.displayName ?? "dit toestel"} is batterijoptimalisatie
-              uitschakelen NIET genoeg — er is een extra "killer-laag" die ook
-              uit moet. Anders blijft de GPS-service na ~10 minuten Doze alsnog
-              vastzitten.
+              uitschakelen NIET genoeg. We hebben het juiste scherm al voor je
+              geopend — volg de instructie hieronder:
             </Text>
             <Text style={styles.gateBodyInstructions}>
               {oemInfo?.instructions ?? ""}
             </Text>
             <Text style={styles.gateBodySmall}>
-              Tik op de knop hieronder — we openen automatisch het juiste scherm
-              op jouw {oemInfo?.displayName ?? "toestel"}. Lukt dat niet, doe het
-              dan handmatig met bovenstaande instructies.
+              Zie je het scherm niet? Tik op de knop hieronder om het opnieuw te
+              openen. Kom je er niet uit, sla het dan over — je kunt dit later
+              altijd instellen.
             </Text>
           </View>
           <View style={styles.gateButtons}>
