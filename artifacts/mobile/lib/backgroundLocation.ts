@@ -763,7 +763,7 @@ export async function startBackgroundLocation(
       pausesUpdatesAutomatically: false,
       foregroundService: {
         notificationTitle: notifTitle,
-        notificationBody: "Locatie wordt gedeeld met de meldkamer.",
+        notificationBody: "GPS actief — locatie wordt gedeeld.",
         notificationColor: "#0b1d3a",
       },
     });
