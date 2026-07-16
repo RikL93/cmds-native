@@ -20,6 +20,9 @@ import { emitBridgeEvent } from "./bridgeEvents";
 
 export const QUEUE_STORAGE_KEY = "cmds_location_queue";
 const MAX_QUEUE_SIZE = 200;
+// Poison-item bescherming: een item dat na 10 pogingen nog steeds faalt
+// wordt gedropt zodat het niet eeuwig de kop van de queue blokkeert.
+const MAX_RETRIES_PER_ITEM = 10;
 
 export type QueuedItem = {
   payload: Record<string, unknown>;
@@ -156,8 +159,21 @@ export async function drainQueue(
           lat: item.payload.latitude,
           lng: item.payload.longitude,
         });
-      } else if (status === 401 || status === 403) {
-        // Auth-fout — item droppen; gebruiker moet opnieuw inloggen
+      } else if (
+        status !== null &&
+        status >= 400 &&
+        status < 500 &&
+        status !== 408 &&
+        status !== 429
+      ) {
+        // Permanente 4xx (401/403 auth, 400/422 ongeldige payload) — droppen.
+        // POISON-ITEM FIX: voorheen werden alleen 401/403 gedropt; een payload
+        // die permanent 400 gaf bleef eeuwig vooraan staan en blokkeerde
+        // daarmee ALLE drains (head-of-line blocking).
+        // 408 (timeout) en 429 (rate-limit) zijn transient → retry-tak hieronder.
+      } else if (item.retries + 1 >= MAX_RETRIES_PER_ITEM) {
+        // Te vaak geprobeerd (netwerk/5xx) — drop dit item, ga door met de rest.
+        // Voorkomt dat één onverklaarbaar falend item de queue permanent blokkeert.
       } else {
         // Netwerkverlies of 5xx — bewaar de rest en stop
         remaining.push({ ...item, retries: item.retries + 1 });

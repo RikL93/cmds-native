@@ -860,6 +860,21 @@ export default function Index() {
     void recheckBatteryGate();
   }, [recheckBatteryGate, appActive]);
 
+  // OEM-instellingen openen. Gedeclareerd VÓÓR de auto-open useEffect
+  // hieronder (TS2448: block-scoped variable used before declaration).
+  // BELANGRIJK: alleen het EXPLICIETE "Ik heb het toegevoegd" en "Sla over"
+  // markeren de OEM-instructies als done. "Open instellingen" alléén opent
+  // het OEM-scherm maar laat de modal open zodat de gebruiker daarna nog
+  // de bevestigingsknop ziet.
+  const handleOpenOemSettings = useCallback(async () => {
+    try {
+      await CmdsLocation.openOemBatterySettings();
+    } catch {
+      // ignore — fallback in native side opent generieke app-info
+    }
+    // Modal blijft open — gebruiker moet expliciet bevestigen of overslaan.
+  }, []);
+
   // AUTO-OPEN OEM: zodra de OEM-modal zichtbaar wordt voor Samsung openen we
   // het "Nooit sluimerende apps"-scherm automatisch — zonder dat de gebruiker
   // op een knop hoeft te tikken. De modal blijft op de achtergrond zichtbaar
@@ -1512,21 +1527,8 @@ export default function Index() {
     }
   }, []);
 
-  // OEM-modal acties
-  // BELANGRIJK: alleen het EXPLICIETE "Ik heb het toegevoegd" en "Sla over"
-  // markeren de OEM-instructies als done. "Open instellingen" alléén opent
-  // het OEM-scherm maar laat de modal open zodat de gebruiker daarna nog
-  // de bevestigingsknop ziet — anders zou de prompt nooit terugkomen
-  // ondanks dat hij de app niet daadwerkelijk geWhitelist heeft.
-  const handleOpenOemSettings = useCallback(async () => {
-    try {
-      await CmdsLocation.openOemBatterySettings();
-    } catch {
-      // ignore — fallback in native side opent generieke app-info
-    }
-    // Modal blijft open — gebruiker moet expliciet bevestigen of overslaan.
-  }, []);
-
+  // OEM-modal acties (handleOpenOemSettings staat hogerop, vóór de
+  // auto-open useEffect die hem als dependency gebruikt).
   const handleConfirmOemDone = useCallback(async () => {
     await markOemInstructionsDone();
     setShowOemModal(false);

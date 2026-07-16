@@ -1,1 +1,2 @@
 - [Expo mobile app: entry point config](expo-mobile-entry-point.md) — production crash "main has not been registered" fix; do not reintroduce expo-router/entry as main.
+- [CMDS GitHub push workflow](cmds-github-push.md) — user builds from GitHub `test` branch with `expo/` path prefix; `main` = live Lovable web app, never touch.

@@ -6,4 +6,4 @@
  *
  * Formaat: "YYYY-MM-DD #N (korte beschrijving)"
  */
-export const BUILD_FINGERPRINT = "2026-07-16 #4 (notify-repost + GPS-notif knoppen)";
+export const BUILD_FINGERPRINT = "2026-07-16 #5 (timeout-fix + queue poison-item fix)";

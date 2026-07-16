@@ -399,23 +399,28 @@ export async function postLocationIfLinked(
     return;
   }
   _postInFlight = true;
+  // Globale backstop: zelfs als een innerlijke await onverwacht blijft hangen
+  // wordt _postInFlight altijd gereset. Dit is een HANG-backstop, geen
+  // latency-limiet: de legitieme worst-case op traag netwerk is ~65s
+  // (token-refresh 10s + whoami 15s + POST 15s + 401-retry refresh 10s +
+  // retry-POST 15s), dus 70s voorkomt valse timeouts op dat pad.
+  let backstopTimer: ReturnType<typeof setTimeout> | undefined;
   try {
-    // Globale backstop: zelfs als een innerlijke await (bijv. whoami-unit of
-    // response.text) onverwacht langer dan 20s duurt, wordt _postInFlight
-    // altijd gereset. 20s = 5s marge boven de 15s fetch/response.text timer.
     await Promise.race([
       _postLocationIfLinkedInner(location, source, linkedTtlMs, options),
-      new Promise<void>((_, reject) =>
-        setTimeout(
-          () => reject(new Error(`[CMDS-GPS] global-POST-timeout 20s (source=${source})`)),
-          20_000,
-        )
-      ),
+      new Promise<void>((_, reject) => {
+        backstopTimer = setTimeout(
+          () => reject(new Error(`[CMDS-GPS] global-POST-timeout 70s (source=${source})`)),
+          70_000,
+        );
+      }),
     ]);
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     console.log(`[CMDS-GPS] postLocationIfLinked fout/timeout: ${msg}`);
   } finally {
+    // Timer altijd opruimen zodat er geen losse 70s-timer per post achterblijft.
+    if (backstopTimer !== undefined) clearTimeout(backstopTimer);
     _postInFlight = false;
   }
 }
