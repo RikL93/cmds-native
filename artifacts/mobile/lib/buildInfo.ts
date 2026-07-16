@@ -2,8 +2,8 @@
  * Build fingerprint — wordt bij elke nieuwe EAS build handmatig bijgewerkt
  * zodat je na installatie direct kunt verifiëren welke code er in de APK zit.
  *
- * Zichtbaar in de "Ingest Diagnose" modal header.
+ * Zichtbaar in de "Status CMDS" modal (onderaan) en de "Ingest Diagnose" modal.
  *
- * Formaat: "YYYY-MM-DD HH:MM (korte beschrijving)"
+ * Formaat: "YYYY-MM-DD #N (korte beschrijving)"
  */
-export const BUILD_FINGERPRINT = "2026-05-05 08:00 (callSign+debounce fix)";
+export const BUILD_FINGERPRINT = "2026-07-16 #4 (notify-repost + GPS-notif knoppen)";

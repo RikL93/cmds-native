@@ -1890,6 +1890,9 @@ export default function Index() {
                     : "error"
               }
             />
+
+            {/* Build fingerprint — verifieer welke APK-versie geïnstalleerd is */}
+            <Text style={styles.statusBuildTag}>build: {BUILD_FINGERPRINT}</Text>
           </View>
         </View>
       </Modal>
@@ -2848,6 +2851,14 @@ const styles = StyleSheet.create({
     backgroundColor: "#0f172a",
     borderBottomWidth: 1,
     borderBottomColor: "#1e293b",
+  },
+  statusBuildTag: {
+    color: "#64748b",
+    fontSize: 10,
+    fontFamily: "monospace",
+    textAlign: "center",
+    marginTop: 16,
+    paddingVertical: 4,
   },
   ingestStatusBar: {
     backgroundColor: "#0f172a",
