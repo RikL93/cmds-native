@@ -29,7 +29,7 @@ import {
   requestIgnoreBatteryOptimizations,
 } from "@/lib/batteryOptimization";
 import { onBridgeEvent } from "@/lib/bridgeEvents";
-import { CmdsLocation } from "cmds-location";
+import { CmdsLocation, isNativeModuleLoaded, getNativeModuleLoadError } from "cmds-location";
 import {
   clearDiagnostics,
   diagnosticsPatchFromLinkedStatus,
@@ -1891,6 +1891,15 @@ export default function Index() {
                     ? "ok"
                     : "error"
               }
+            />
+            <StatusRow
+              label="Native module"
+              value={
+                isNativeModuleLoaded()
+                  ? "Geladen \u2713"
+                  : `FOUT: ${getNativeModuleLoadError() ?? "onbekend"}`
+              }
+              level={isNativeModuleLoaded() ? "ok" : "error"}
             />
 
             {/* Build fingerprint — verifieer welke APK-versie geïnstalleerd is */}

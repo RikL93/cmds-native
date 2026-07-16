@@ -6,4 +6,4 @@
  *
  * Formaat: "YYYY-MM-DD #N (korte beschrijving)"
  */
-export const BUILD_FINGERPRINT = "2026-07-16 #5 (timeout-fix + queue poison-item fix)";
+export const BUILD_FINGERPRINT = "2026-07-16 #6 (Kotlin 2.1.0 + native module diag)";

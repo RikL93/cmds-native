@@ -55,6 +55,7 @@ type NativeMod = {
 type Emitter = { addListener(name: string, listener: Listener): Subscription };
 
 /* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-unsafe-member-access */
+let _nativeLoadError: string | null = null;
 const _mod: NativeMod | null = (() => {
   if (Platform.OS !== "android") return null;
   try {
@@ -63,7 +64,9 @@ const _mod: NativeMod | null = (() => {
         requireNativeModule: (name: string) => NativeMod;
       }
     ).requireNativeModule("CmdsLocation");
-  } catch {
+  } catch (e) {
+    _nativeLoadError = e instanceof Error ? e.message : String(e);
+    console.log(`[CMDS-NATIVE] requireNativeModule("CmdsLocation") faalde: ${_nativeLoadError}`);
     return null;
   }
 })();
@@ -80,6 +83,18 @@ const _emitter: Emitter | null = (() => {
   }
 })();
 /* eslint-enable */
+
+/**
+ * Diagnostiek: is de Kotlin-native module succesvol geladen?
+ * Gebruik dit in de "Status CMDS" modal om te verifiëren of de build
+ * de native code daadwerkelijk bevat.
+ */
+export function isNativeModuleLoaded(): boolean {
+  return _mod !== null;
+}
+export function getNativeModuleLoadError(): string | null {
+  return _nativeLoadError;
+}
 
 export const CmdsLocation = {
   startService: (config: ServiceConfig): Promise<void> =>

@@ -18,7 +18,10 @@ buildscript {
     applyKotlinExpoModulesCorePlugin()
   }
 
-  kotlinVersion = safeExtGet('kotlinVersion', '1.9.25')
+  // Expo SDK 54 / React Native 0.81 vereist Kotlin 2.1.0+.
+  // WAS 1.9.25 — dit veroorzaakte ABI-mismatch met expo-modules-core 3.x
+  // en liet de native module stil falen bij build/load tijd.
+  kotlinVersion = safeExtGet('kotlinVersion', '2.1.0')
 
   repositories {
     mavenCentral()
