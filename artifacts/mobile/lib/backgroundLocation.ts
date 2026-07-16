@@ -256,8 +256,14 @@ async function postLocation(
   });
   try {
     const ctrl = new AbortController();
+    // BUG-FIX: de timer wordt nu pas gecleard NA response.text(), niet daarna.
+    // Voorheen zat clearTimeout() in de finally van alleen fetch(), waardoor
+    // response.text() geen timeout had. Als de server responseheaders stuurde
+    // maar de body nooit voltooide, hing response.text() eeuwig → _postInFlight
+    // bleef true tot het process gedood werd → alle volgende locaties geskipt.
     const abortTimer = setTimeout(() => ctrl.abort(), 15_000);
     let response: Response;
+    let bodyText = "";
     try {
       response = await fetch(LOCATION_ENDPOINT, {
         method: "POST",
@@ -269,14 +275,14 @@ async function postLocation(
         body: JSON.stringify(payload),
         signal: ctrl.signal,
       });
+      // response.text() valt nu ook onder de 15s AbortController timer.
+      try {
+        bodyText = await response.text();
+      } catch {
+        bodyText = "";
+      }
     } finally {
-      clearTimeout(abortTimer);
-    }
-    let bodyText = "";
-    try {
-      bodyText = await response.text();
-    } catch {
-      bodyText = "";
+      clearTimeout(abortTimer); // altijd opruimen, ook bij abort/fout
     }
     const took = Date.now() - startedAt;
     console.log(
@@ -394,7 +400,21 @@ export async function postLocationIfLinked(
   }
   _postInFlight = true;
   try {
-    await _postLocationIfLinkedInner(location, source, linkedTtlMs, options);
+    // Globale backstop: zelfs als een innerlijke await (bijv. whoami-unit of
+    // response.text) onverwacht langer dan 20s duurt, wordt _postInFlight
+    // altijd gereset. 20s = 5s marge boven de 15s fetch/response.text timer.
+    await Promise.race([
+      _postLocationIfLinkedInner(location, source, linkedTtlMs, options),
+      new Promise<void>((_, reject) =>
+        setTimeout(
+          () => reject(new Error(`[CMDS-GPS] global-POST-timeout 20s (source=${source})`)),
+          20_000,
+        )
+      ),
+    ]);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    console.log(`[CMDS-GPS] postLocationIfLinked fout/timeout: ${msg}`);
   } finally {
     _postInFlight = false;
   }
