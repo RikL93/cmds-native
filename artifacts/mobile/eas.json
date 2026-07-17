@@ -4,12 +4,7 @@
     "appVersionSource": "remote"
   },
   "build": {
-    "base": {
-      "node": "20.19.4",
-      "pnpm": "10.26.1"
-    },
     "development": {
-      "extends": "base",
       "developmentClient": true,
       "android": {
         "buildType": "apk",
@@ -21,7 +16,6 @@
       }
     },
     "preview": {
-      "extends": "base",
       "android": {
         "buildType": "apk",
         "distribution": "internal"
@@ -31,7 +25,6 @@
       }
     },
     "production": {
-      "extends": "base",
       "autoIncrement": true,
       "android": {
         "buildType": "app-bundle",
