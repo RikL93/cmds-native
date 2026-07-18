@@ -375,6 +375,11 @@ export default function Index() {
   // specifieke instructies (Samsung Sleeping apps, Xiaomi MIUI Autostart,
   // Huawei Protected apps, etc.) — pas dan is de app écht "Doze-proof".
   const [showOemModal, setShowOemModal] = useState(false);
+  // Resultaat van de laatste openOemBatterySettings()-aanroep:
+  //   null       → nog niet geprobeerd of mislukt
+  //   "samsung"  → Samsung "Nooit sluimerende apps"-scherm geopend
+  //   "app_details" / "battery_settings" / "fallback" → generieke fallback geopend
+  const [oemOpenResult, setOemOpenResult] = useState<string | null>(null);
   const [oemInfo, setOemInfo] = useState<{
     displayName: string;
     instructions: string;
@@ -868,9 +873,12 @@ export default function Index() {
   // de bevestigingsknop ziet.
   const handleOpenOemSettings = useCallback(async () => {
     try {
-      await CmdsLocation.openOemBatterySettings();
+      const result = await CmdsLocation.openOemBatterySettings();
+      setOemOpenResult(result);
     } catch {
-      // ignore — fallback in native side opent generieke app-info
+      // Bij een onverwachte fout: markeer als mislukt zodat de modal
+      // de handmatige instructies toont in plaats van "we openen het scherm".
+      setOemOpenResult(null);
     }
     // Modal blijft open — gebruiker moet expliciet bevestigen of overslaan.
   }, []);
@@ -1531,6 +1539,7 @@ export default function Index() {
   // auto-open useEffect die hem als dependency gebruikt).
   const handleConfirmOemDone = useCallback(async () => {
     await markOemInstructionsDone();
+    setOemOpenResult(null);
     setShowOemModal(false);
   }, []);
 
@@ -1539,6 +1548,7 @@ export default function Index() {
     // niet door te zetten. Markeer als done zodat we niet doorblijven
     // pushen op een gebruiker die het echt niet wil.
     await markOemInstructionsDone();
+    setOemOpenResult(null);
     setShowOemModal(false);
   }, []);
 
@@ -1749,19 +1759,48 @@ export default function Index() {
             <Text style={styles.gateTitle}>
               {oemInfo?.displayName ?? "OEM"} extra stap
             </Text>
-            <Text style={styles.gateBody}>
-              Op {oemInfo?.displayName ?? "dit toestel"} is batterijoptimalisatie
-              uitschakelen NIET genoeg. We hebben het juiste scherm al voor je
-              geopend — volg de instructie hieronder:
-            </Text>
-            <Text style={styles.gateBodyInstructions}>
-              {oemInfo?.instructions ?? ""}
-            </Text>
-            <Text style={styles.gateBodySmall}>
-              Zie je het scherm niet? Tik op de knop hieronder om het opnieuw te
-              openen. Kom je er niet uit, sla het dan over — je kunt dit later
-              altijd instellen.
-            </Text>
+            {oemOpenResult === "samsung" ? (
+              <>
+                <Text style={styles.gateBody}>
+                  Het juiste scherm is geopend — volg de instructie hieronder:
+                </Text>
+                <Text style={styles.gateBodyInstructions}>
+                  {oemInfo?.instructions ?? ""}
+                </Text>
+                <Text style={styles.gateBodySmall}>
+                  Zie je het scherm niet? Tik op de knop hieronder om het
+                  opnieuw te openen.
+                </Text>
+              </>
+            ) : oemOpenResult !== null ? (
+              <>
+                <Text style={styles.gateBody}>
+                  Het Samsung-scherm kon niet automatisch worden geopend. Volg
+                  dit pad handmatig:
+                </Text>
+                <Text style={styles.gateBodyInstructions}>
+                  Instellingen → Apparaatonderhoud → Batterij →
+                  App-energiebeheer → Nooit sluimerend → + → CMDS
+                </Text>
+                <Text style={styles.gateBodySmall}>
+                  Staat CMDS niet in de lijst? Dan is de app al beschermd via
+                  stap 2 en hoef je niets te doen — tik dan op &quot;Ik heb
+                  het toegevoegd&quot;.
+                </Text>
+              </>
+            ) : (
+              <>
+                <Text style={styles.gateBody}>
+                  Op {oemInfo?.displayName ?? "dit toestel"} is
+                  batterijoptimalisatie uitschakelen NIET genoeg. We openen het
+                  juiste scherm automatisch voor je…
+                </Text>
+                <Text style={styles.gateBodySmall}>
+                  Lukt dat niet? Tik op de knop hieronder om het handmatig te
+                  openen. Kom je er niet uit, sla het dan over.
+                </Text>
+              </>
+            )}
           </View>
           <View style={styles.gateButtons}>
             <TouchableOpacity

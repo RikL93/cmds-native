@@ -24,6 +24,13 @@ import android.provider.Settings
  * We proberen per fabrikant een lijst van bekende component-intents tot er
  * één lukt. Lukt geen enkele dan vallen we terug op de generieke
  * REQUEST_IGNORE_BATTERY_OPTIMIZATIONS dialoog.
+ *
+ * Return-waarden van tryOpenOemSettings():
+ *   "samsung"          — Samsung-specifiek scherm geopend ("Nooit sluimerende apps")
+ *   "battery_settings" — Generieke Android batterij-instellingen geopend
+ *   "app_details"      — App-instellingen pagina geopend (altijd betrouwbaar als last resort)
+ *   "fallback"         — Ander OEM-scherm geopend
+ *   null               — Alle intents gefaald (praktisch onmogelijk na de fixes)
  */
 object OemIntentHelper {
 
@@ -42,8 +49,9 @@ object OemIntentHelper {
                 isRecognized = true,
                 displayName = "Samsung",
                 instructions = "Je ziet nu het scherm \"Nooit sluimerende apps\". " +
-                    "Tik op het +-icoon rechtsboven en kies CMDS uit de lijst. " +
-                    "CMDS wordt dan nooit meer door Samsung stopgezet.",
+                    "Tik op het +-icoon rechtsonder of rechtsboven en voeg CMDS toe. " +
+                    "Staat CMDS niet in de lijst? Dan is de app al beschermd via stap 2 — " +
+                    "tik dan op \"Ik heb het toegevoegd\".",
             )
             "xiaomi", "redmi", "poco" -> OemInfo(
                 manufacturer = mf,
@@ -97,11 +105,20 @@ object OemIntentHelper {
         }
     }
 
+    // Trefwoorden in Samsung-classnames die duiden op het "Nooit sluimerende apps"-scherm
+    // of de batterijbeheer-sectie van Device Care.
+    private val SAMSUNG_SCREEN_KEYWORDS = listOf(
+        "NeverSleeping",
+        "WhiteListApp",
+        "SleepingApps",
+        "BatteryBackgroundLimit",
+        "BatteryActivity",
+    )
+
     /**
      * Bouwt de lijst van te proberen intents in volgorde van specifiek → generiek.
-     * Component-namen komen uit publieke OEM-documentatie en zijn stabiel
-     * over meerdere versies; falen ze (bijv. nieuwere ROM) dan vallen we
-     * terug op de volgende intent.
+     * Component-namen komen uit publieke OEM-documentatie en community reverse-engineering;
+     * falen ze (bijv. nieuwere of oudere ROM) dan vallen we terug op de volgende intent.
      */
     fun buildIntentChain(context: Context): List<Intent> {
         val mf = (Build.MANUFACTURER ?: "").lowercase()
@@ -110,7 +127,21 @@ object OemIntentHelper {
 
         when (mf) {
             "samsung" -> {
-                // One UI 6+ (Android 14): nieuw packagepad voor Device Care
+                // One UI 7 / One UI 6.1 (Android 15/14): NeverSleepingApps direct
+                intents.add(Intent().apply {
+                    component = ComponentName(
+                        "com.samsung.android.sm",
+                        "com.samsung.android.sm.battery.ui.neverSleeping.NeverSleepingAppsActivity",
+                    )
+                })
+                // One UI 6.x alternatief: WhiteListApp variant
+                intents.add(Intent().apply {
+                    component = ComponentName(
+                        "com.samsung.android.sm",
+                        "com.samsung.android.sm.battery.ui.whitelistapp.WhiteListAppActivity",
+                    )
+                })
+                // One UI 6.0 (Android 14): sm-package, SleepingApps
                 intents.add(Intent().apply {
                     component = ComponentName(
                         "com.samsung.android.sm",
@@ -138,7 +169,7 @@ object OemIntentHelper {
                         "com.samsung.android.sm.ui.battery.BatteryActivity",
                     )
                 })
-                // Oudste Samsung (pre-lool): sm-package
+                // Oudste Samsung (pre-lool): sm-package BatteryActivity
                 intents.add(Intent().apply {
                     component = ComponentName(
                         "com.samsung.android.sm",
@@ -227,33 +258,52 @@ object OemIntentHelper {
             })
             intents.add(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         }
+        // Altijd als absolute last resort: app-instellingen pagina (nooit geweigerd door Android)
         intents.add(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
             data = Uri.parse("package:$pkg")
         })
 
-        // Allemaal als nieuwe taak openen — anders crash bij start vanuit non-activity context
-        intents.forEach { it.flags = Intent.FLAG_ACTIVITY_NEW_TASK }
+        // FLAG_ACTIVITY_NEW_TASK: vereist voor start vanuit non-Activity context.
+        // FLAG_ACTIVITY_RESET_TASK_IF_NEEDED: zorgt dat bestaande taak-stack gereset wordt
+        // zodat het juiste scherm bovenaan staat (Samsung One UI-specifieke fix).
+        intents.forEach {
+            it.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED
+        }
         return intents
     }
 
     /**
      * Probeer alle intents in volgorde tot er één start.
-     * Geeft het label van het gestarte intent terug, of null als alles faalde.
+     *
+     * Vangt ALLE exception-types op (niet alleen de drie bekende) zodat de
+     * fallback-keten altijd volledig doorlopen wordt, ook bij onverwachte
+     * exceptions op specifieke Samsung ROM-versies.
+     *
+     * Geeft een categoriek label terug:
+     *   "samsung"          — Samsung Device Care "Nooit sluimerende apps" geopend
+     *   "battery_settings" — Generieke Android batterij-instellingen geopend
+     *   "app_details"      — App-instellingen pagina geopend (betrouwbare last resort)
+     *   "fallback"         — Ander OEM-scherm geopend
+     *   null               — Alle intents gefaald (zou niet meer voor mogen komen)
      */
     fun tryOpenOemSettings(context: Context): String? {
         val ctx = context.applicationContext
+        val mf = (Build.MANUFACTURER ?: "").lowercase()
         for (intent in buildIntentChain(ctx)) {
             try {
                 ctx.startActivity(intent)
-                return intent.component?.flattenToShortString()
-                    ?: intent.action
-                    ?: "unknown_intent"
-            } catch (e: android.content.ActivityNotFoundException) {
-                // Component bestaat niet op deze ROM — volgende intent proberen
-            } catch (e: SecurityException) {
-                // Permissie ontbreekt of OEM blokkeert — volgende intent proberen
-            } catch (e: IllegalStateException) {
-                // Context-state probleem — volgende intent proberen
+                val componentClass = intent.component?.className ?: ""
+                val action = intent.action ?: ""
+                return when {
+                    mf == "samsung" && SAMSUNG_SCREEN_KEYWORDS.any { componentClass.contains(it) } -> "samsung"
+                    action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS -> "app_details"
+                    action.contains("BATTERY", ignoreCase = true) -> "battery_settings"
+                    else -> "fallback"
+                }
+            } catch (e: Exception) {
+                // Vang ALLE exception-types op (ActivityNotFoundException, SecurityException,
+                // IllegalStateException, RuntimeException, etc.) zodat de fallback-keten
+                // altijd volledig doorlopen wordt.
             }
         }
         return null
