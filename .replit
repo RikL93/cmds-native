@@ -45,4 +45,3 @@ channel = "stable-25_05"
 [userenv]
 
 [userenv.shared]
-GITHUB_TOKEN = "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"
