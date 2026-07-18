@@ -105,14 +105,15 @@ object OemIntentHelper {
         }
     }
 
-    // Trefwoorden in Samsung-classnames die duiden op het "Nooit sluimerende apps"-scherm
-    // of de batterijbeheer-sectie van Device Care.
-    private val SAMSUNG_SCREEN_KEYWORDS = listOf(
+    // Trefwoorden in Samsung-classnames die duiden op het directe
+    // "Nooit sluimerende apps"-scherm of een equivalent whitelist-scherm waar de
+    // gebruiker de app DIRECT kan toevoegen. Generieke battery-pagina's
+    // (BatteryActivity, BatteryBackgroundLimit) tellen NIET als succes —
+    // de gebruiker moet dan alsnog handmatig navigeren.
+    private val SAMSUNG_DIRECT_KEYWORDS = listOf(
         "NeverSleeping",
         "WhiteListApp",
         "SleepingApps",
-        "BatteryBackgroundLimit",
-        "BatteryActivity",
     )
 
     /**
@@ -295,7 +296,7 @@ object OemIntentHelper {
                 val componentClass = intent.component?.className ?: ""
                 val action = intent.action ?: ""
                 return when {
-                    mf == "samsung" && SAMSUNG_SCREEN_KEYWORDS.any { componentClass.contains(it) } -> "samsung"
+                    mf == "samsung" && SAMSUNG_DIRECT_KEYWORDS.any { componentClass.contains(it) } -> "samsung"
                     action == Settings.ACTION_APPLICATION_DETAILS_SETTINGS -> "app_details"
                     action.contains("BATTERY", ignoreCase = true) -> "battery_settings"
                     else -> "fallback"

@@ -1759,7 +1759,21 @@ export default function Index() {
             <Text style={styles.gateTitle}>
               {oemInfo?.displayName ?? "OEM"} extra stap
             </Text>
-            {oemOpenResult === "samsung" ? (
+            {oemOpenResult === null ? (
+              // Nog niet geprobeerd / auto-open loopt
+              <>
+                <Text style={styles.gateBody}>
+                  Op {oemInfo?.displayName ?? "dit toestel"} is
+                  batterijoptimalisatie uitschakelen NIET genoeg. We openen het
+                  juiste scherm automatisch voor je…
+                </Text>
+                <Text style={styles.gateBodySmall}>
+                  Lukt dat niet? Tik op de knop hieronder om het handmatig te
+                  openen. Kom je er niet uit, sla het dan over.
+                </Text>
+              </>
+            ) : oemOpenResult === "samsung" ? (
+              // Samsung "Nooit sluimerende apps"-scherm of equivalent direct geopend
               <>
                 <Text style={styles.gateBody}>
                   Het juiste scherm is geopend — volg de instructie hieronder:
@@ -1772,32 +1786,49 @@ export default function Index() {
                   opnieuw te openen.
                 </Text>
               </>
-            ) : oemOpenResult !== null ? (
+            ) : oemInfo?.displayName === "Samsung" ? (
+              // Samsung maar alleen generieke fallback geopend → handmatig pad tonen
               <>
                 <Text style={styles.gateBody}>
                   Het Samsung-scherm kon niet automatisch worden geopend. Volg
                   dit pad handmatig:
                 </Text>
                 <Text style={styles.gateBodyInstructions}>
-                  Instellingen → Apparaatonderhoud → Batterij →
-                  App-energiebeheer → Nooit sluimerend → + → CMDS
+                  Instellingen {"→"} Apparaatonderhoud {"→"} Batterij {"→"}{" "}
+                  App-energiebeheer {"→"} Nooit sluimerend {"→"} + {"→"} CMDS
                 </Text>
                 <Text style={styles.gateBodySmall}>
                   Staat CMDS niet in de lijst? Dan is de app al beschermd via
-                  stap 2 en hoef je niets te doen — tik dan op &quot;Ik heb
-                  het toegevoegd&quot;.
+                  stap 2 — tik dan op {'"'}Ik heb het toegevoegd{'"'}.
+                </Text>
+              </>
+            ) : oemOpenResult === "fallback" ? (
+              // Andere OEM: hun eigen instellingen-scherm is geopend
+              <>
+                <Text style={styles.gateBody}>
+                  Het juiste scherm is geopend — volg de instructie hieronder:
+                </Text>
+                <Text style={styles.gateBodyInstructions}>
+                  {oemInfo?.instructions ?? ""}
+                </Text>
+                <Text style={styles.gateBodySmall}>
+                  Zie je het scherm niet? Tik op de knop hieronder om het
+                  opnieuw te openen.
                 </Text>
               </>
             ) : (
+              // Andere OEM: alleen generieke fallback geopend
               <>
                 <Text style={styles.gateBody}>
-                  Op {oemInfo?.displayName ?? "dit toestel"} is
-                  batterijoptimalisatie uitschakelen NIET genoeg. We openen het
-                  juiste scherm automatisch voor je…
+                  We hebben een instellingen-scherm geopend — volg de instructie
+                  hieronder of navigeer handmatig:
+                </Text>
+                <Text style={styles.gateBodyInstructions}>
+                  {oemInfo?.instructions ?? ""}
                 </Text>
                 <Text style={styles.gateBodySmall}>
-                  Lukt dat niet? Tik op de knop hieronder om het handmatig te
-                  openen. Kom je er niet uit, sla het dan over.
+                  Kom je er niet uit? Sla het dan over en pas het later
+                  handmatig aan.
                 </Text>
               </>
             )}

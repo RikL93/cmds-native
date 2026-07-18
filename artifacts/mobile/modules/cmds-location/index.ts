@@ -45,7 +45,7 @@ type NativeMod = {
   pushCurrentTokenToWebView(): Promise<void>;
   getDiagnosticsSnapshot(): Promise<DiagnosticsSnapshot>;
   isBatteryOptimizationIgnored(): Promise<boolean>;
-  openOemBatterySettings(): Promise<string | null>;
+  openOemBatterySettings(): Promise<"samsung" | "battery_settings" | "app_details" | "fallback" | null>;
   getOemInfo(): Promise<OemInfo>;
   setNotificationSound(sound: string): Promise<void>;
   addListener(eventName: string): void;
@@ -131,8 +131,8 @@ export const CmdsLocation = {
   isBatteryOptimizationIgnored: (): Promise<boolean> =>
     _mod?.isBatteryOptimizationIgnored() ?? Promise.resolve(true),
 
-  openOemBatterySettings: (): Promise<string | null> =>
-    _mod?.openOemBatterySettings() ?? Promise.resolve(null),
+  openOemBatterySettings: (): Promise<"samsung" | "battery_settings" | "app_details" | "fallback" | null> =>
+    (_mod?.openOemBatterySettings() ?? Promise.resolve(null)) as Promise<"samsung" | "battery_settings" | "app_details" | "fallback" | null>,
 
   getOemInfo: (): Promise<OemInfo> =>
     _mod?.getOemInfo() ??
