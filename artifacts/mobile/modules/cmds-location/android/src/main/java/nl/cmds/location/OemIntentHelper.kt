@@ -149,6 +149,13 @@ object OemIntentHelper {
                         "com.samsung.android.sm.battery.ui.SleepingAppsActivity",
                     )
                 })
+                // One UI 3–5 (Android 11–13): lool-package, NeverSleeping variant
+                intents.add(Intent().apply {
+                    component = ComponentName(
+                        "com.samsung.android.lool",
+                        "com.samsung.android.sm.battery.ui.neverSleeping.NeverSleepingAppsActivity",
+                    )
+                })
                 // One UI 3–5 (Android 11–13): lool-package, SleepingApps direct
                 intents.add(Intent().apply {
                     component = ComponentName(

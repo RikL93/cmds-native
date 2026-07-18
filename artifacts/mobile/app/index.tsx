@@ -779,11 +779,10 @@ export default function Index() {
     requestPermissions();
   }, [requestPermissions]);
 
-  // Start background GPS as soon as permissions are granted.
-  useEffect(() => {
-    if (permissionState !== "granted") return;
-    startBackgroundLocation().catch(() => undefined);
-  }, [permissionState]);
+  // GPS START: bewust NIET hier op basis van permissie alleen.
+  // GPS start uitsluitend via het 'unit_linked' bridge-event (handleWebViewMessage)
+  // nadat zowel inloggen als eenheidskoppeling zijn bevestigd door de webapp.
+  // Privacy: locatiedata mag pas worden verzameld als aan beide voorwaarden is voldaan.
 
   // ── HARD GATE: native roundtrip-check ───────────────────────────────────
   // Roept Android PowerManager rechtstreeks aan om te zien of de battery-
@@ -1050,8 +1049,11 @@ export default function Index() {
   // WebView and throttle-POST to /ingest-location every ~10s.
   // The setInterval(10s) ticker has been removed — the watcher callback
   // drives both the WebView injection and the POST to avoid double-triggers.
+  //
+  // Privacy-gate: start pas als de gebruiker is ingelogd én een eenheid heeft
+  // gekoppeld (bridgeUnitId). Zonder actieve eenheid geen locatiedata.
   useEffect(() => {
-    if (permissionState !== "granted" || !appActive || Platform.OS === "web")
+    if (permissionState !== "granted" || !appActive || Platform.OS === "web" || !bridgeUnitId)
       return;
 
     let cancelled = false;
@@ -1105,7 +1107,7 @@ export default function Index() {
       cancelled = true;
       subscription?.remove();
     };
-  }, [permissionState, appActive]);
+  }, [permissionState, appActive, bridgeUnitId]);
 
   const handleNavigationStateChange = useCallback(
     (navState: WebViewNavigation) => {

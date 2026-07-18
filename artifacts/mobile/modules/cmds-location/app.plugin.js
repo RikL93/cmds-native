@@ -12,6 +12,38 @@ module.exports = function withCmdsLocation(config) {
     const app = manifest.manifest.application?.[0];
     if (!app) return cfg;
 
+    // Android 11+ package-visibility: zonder <queries> ziet de app de OEM-
+    // packages niet en gooit startActivity() een ActivityNotFoundException —
+    // ook als het scherm WEL bestaat. Hiermee worden alle OEM battery-killer
+    // pakketten zichtbaar voor de intent-chain in OemIntentHelper.kt.
+    if (!manifest.manifest.queries) {
+      manifest.manifest.queries = [];
+    }
+    const oemPackages = [
+      "com.samsung.android.sm",
+      "com.samsung.android.lool",
+      "com.miui.securitycenter",
+      "com.miui.powerkeeper",
+      "com.huawei.systemmanager",
+      "com.oneplus.security",
+      "com.coloros.safecenter",
+      "com.iqoo.secure",
+      "com.vivo.permissionmanager",
+    ];
+    if (manifest.manifest.queries.length === 0) {
+      manifest.manifest.queries.push({ package: [] });
+    }
+    const queriesBlock = manifest.manifest.queries[0];
+    if (!queriesBlock.package) queriesBlock.package = [];
+    for (const pkg of oemPackages) {
+      const alreadyPresent = queriesBlock.package.some(
+        (p) => p.$?.["android:name"] === pkg
+      );
+      if (!alreadyPresent) {
+        queriesBlock.package.push({ $: { "android:name": pkg } });
+      }
+    }
+
     if (!app.service) app.service = [];
 
     const serviceExists = app.service.some(
