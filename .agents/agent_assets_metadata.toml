@@ -1,8 +1,13 @@
 uploads = []
-outputs = []
 
 [[generated]]
 id = "9uu2Ol5VUF-7HTTTq-cSP"
 uri = "file://artifacts/mobile/assets/images/icon.png"
 type = "image"
 title = "generated_image"
+
+[[outputs]]
+id = "j2QYqvLJtGz6p3jSoB_Fx"
+uri = "file://artifacts/mobile/GEMINI_INFOBLAD.md"
+type = "text"
+title = "CMDS Native GPS Module — Infoblad voor Gemini"
