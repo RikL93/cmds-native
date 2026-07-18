@@ -664,7 +664,10 @@ export default function Index() {
             ]);
           const callSign = cs ?? storedCs ?? "Eenheid";
 
-          if (!expoRunning && unitId) {
+          // Privacy-gate: herstart GPS alleen als ZOWEL een token ALS een unitId
+          // aanwezig zijn in AsyncStorage. Zo voorkomt stale AsyncStorage-data
+          // (na update-install) een ongewenste GPS-herstart voor uitgelogde gebruikers.
+          if (!expoRunning && unitId && accessToken) {
             void logIngest("service_state", {
               serviceRunning: false,
               source: "foreground_check_dead_android_expo",
